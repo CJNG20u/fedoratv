@@ -14,6 +14,7 @@ Item {
     id: tile
 
     signal activated()
+    signal menuRequested()     // Menu key / long press
 
     property string text
     property var iconSource
@@ -41,6 +42,11 @@ Item {
         case Qt.Key_Space:
             event.accepted = true;
             tile.activated();
+            break;
+        case Qt.Key_Menu:
+        case Qt.Key_Context1:
+            event.accepted = true;
+            tile.menuRequested();
             break;
         default:
             event.accepted = false;
@@ -138,6 +144,10 @@ Item {
         onTapped: {
             tile.forceActiveFocus();
             tile.activated();
+        }
+        onLongPressed: {
+            tile.forceActiveFocus();
+            tile.menuRequested();
         }
     }
 }

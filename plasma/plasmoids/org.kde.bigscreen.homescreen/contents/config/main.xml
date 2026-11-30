@@ -30,5 +30,12 @@
     <entry name="watchlist" type="String">
         <default>[]</default>
     </entry>
+    <!-- "Your apps" edits: app ids added by hand, and keys of auto-detected apps removed -->
+    <entry name="pinnedApps" type="String">
+        <default>[]</default>
+    </entry>
+    <entry name="hiddenApps" type="String">
+        <default>[]</default>
+    </entry>
 </group>
 </kcfg>

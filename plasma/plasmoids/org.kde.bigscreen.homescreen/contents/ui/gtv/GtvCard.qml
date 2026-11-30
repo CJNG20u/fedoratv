@@ -14,6 +14,7 @@ Item {
     id: card
 
     signal activated()
+    signal menuRequested()     // Menu key / long press
 
     property string text
     property string subtitle
@@ -48,6 +49,11 @@ Item {
         case Qt.Key_Space:
             event.accepted = true;
             card.activated();
+            break;
+        case Qt.Key_Menu:
+        case Qt.Key_Context1:
+            event.accepted = true;
+            card.menuRequested();
             break;
         default:
             event.accepted = false;
@@ -178,6 +184,10 @@ Item {
         onTapped: {
             card.forceActiveFocus();
             card.activated();
+        }
+        onLongPressed: {
+            card.forceActiveFocus();
+            card.menuRequested();
         }
     }
 }

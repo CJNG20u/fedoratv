@@ -15,6 +15,7 @@
 //   Nav bar:  Left/Right = move, Down = into the page, OK = activate
 //   Rows:     Left/Right = move in row, Up/Down = previous/next row (Up from the top = nav bar)
 //   Menu:     on a poster / the hero = actions (open in app, details, watchlist)
+//             on an app (Your apps, Live, Apps tab) = open, add to / remove from Your apps
 //   Back:     content -> nav bar -> "Home" tab -> Bigscreen home overlay (upstream behaviour)
 //
 // Live feeds: ${XDG_CACHE_HOME:-~/.cache}/fedoratv/feed.json, written by
@@ -370,9 +371,72 @@ FocusScope {
             return true;
         });
     }
-    readonly property var yourApps: curatedApps
-    readonly property var liveApps: yourApps.filter(a => Catalog.isLive(a))
-    readonly property var playerAndMusicApps: yourApps.filter(a => !Catalog.isLive(a))
+    // ---- "Your apps": auto-detected media apps, minus the ones removed, plus
+    // any app added by hand (Menu on an app -> Add to / Remove from Your apps).
+    // pinnedApps = app ids added by hand; hiddenApps = keys of removed media apps.
+    function readList(text) {
+        try {
+            const v = JSON.parse(text || "[]");
+            return Array.isArray(v) ? v : [];
+        } catch (e) {
+            return [];
+        }
+    }
+    readonly property var pinnedIds: readList(Plasmoid.configuration.pinnedApps)
+    readonly property var hiddenKeys: readList(Plasmoid.configuration.hiddenApps)
+    // Every launchable app (media or not), for apps added by hand
+    readonly property var everyApp: {
+        const out = [];
+        for (let i = 0; i < allInst.count; ++i) {
+            const o = allInst.objectAt(i);
+            if (o && o.info.storageId) {
+                out.push(o.info);
+            }
+        }
+        return out;
+    }
+    readonly property var yourApps: {
+        const list = curatedApps.filter(a => hiddenKeys.indexOf(a.key) === -1);
+        for (const id of pinnedIds) {
+            if (list.some(a => a.id === id)) {
+                continue;
+            }
+            const app = installedApps.find(a => a.id === id) ?? everyApp.find(a => a.id === id);
+            if (app) {
+                list.push(app);
+            }
+        }
+        return list;
+    }
+    function inYourApps(app) {
+        return yourApps.some(a => a.id === app.id || (a.curated && a.key === app.key));
+    }
+    function addToYourApps(app) {
+        Plasmoid.configuration.hiddenApps = JSON.stringify(hiddenKeys.filter(k => k !== app.key));
+        const auto = curatedApps.some(a => a.key === app.key);
+        if (!auto && pinnedIds.indexOf(app.id) === -1) {
+            Plasmoid.configuration.pinnedApps = JSON.stringify(pinnedIds.concat([app.id]));
+        }
+    }
+    function removeFromYourApps(app) {
+        Plasmoid.configuration.pinnedApps = JSON.stringify(pinnedIds.filter(id => id !== app.id));
+        if (curatedApps.some(a => a.key === app.key) && hiddenKeys.indexOf(app.key) === -1) {
+            Plasmoid.configuration.hiddenApps = JSON.stringify(hiddenKeys.concat([app.key]));
+        }
+    }
+    // App info for an Apps-tab row (application model roles)
+    function appFromModel(m) {
+        return Catalog.describe({
+            name: m.ApplicationNameRole ?? "",
+            icon: m.ApplicationIconRole ?? "",
+            comment: m.ApplicationCommentRole ?? "",
+            storageId: m.ApplicationStorageIdRole ?? "",
+            categories: m.ApplicationCategoriesRole ?? []
+        });
+    }
+    // Live tab keeps every detected media app, even ones removed from Home
+    readonly property var liveApps: curatedApps.filter(a => Catalog.isLive(a))
+    readonly property var playerAndMusicApps: curatedApps.filter(a => !Catalog.isLive(a))
     function appByKey(key) {
         return curatedApps.find(c => c.key === key) ?? null;
     }
@@ -541,7 +605,11 @@ FocusScope {
 
     // ---- Actions menu (Menu key / long press on a title or video) ------------------
     function openActions(item, returnTo) {
-        if (!item || item.kind === "app") {
+        if (item && item.kind === "app") {
+            openAppActions(item.app, returnTo);
+            return;
+        }
+        if (!item) {
             return;
         }
         const acts = [];
@@ -573,6 +641,24 @@ FocusScope {
         actionsPopup.open();
     }
 
+    // Menu on an app tile: open it, or add it to / remove it from "Your apps"
+    function openAppActions(app, returnTo) {
+        if (!app || !app.storageId) {
+            return;
+        }
+        const acts = [{ text: i18n("Open %1", app.name), icon: app.icon, run: () => root.openApp(app) }];
+        if (inYourApps(app)) {
+            acts.push({ text: i18n("Remove from Your apps"), icon: "list-remove", run: () => root.removeFromYourApps(app) });
+        } else {
+            acts.push({ text: i18n("Add to Your apps"), icon: "list-add", run: () => root.addToYourApps(app) });
+        }
+        actionsPopup.item = { title: app.name };
+        actionsPopup.actions = acts;
+        actionsPopup.returnTo = returnTo;
+        Bigscreen.NavigationSoundEffects.playClickedSound();
+        actionsPopup.open();
+    }
+
     // ---- Card delegates -------------------------------------------------------
     Component {
         id: appCard   // application model rows
@@ -590,6 +676,7 @@ FocusScope {
     Component {
         id: curatedCard   // installed media apps (Live tab)
         GtvCard {
+            id: liveTile
             required property var modelData
             required property int index
             cardWidth: root.cardW
@@ -599,17 +686,20 @@ FocusScope {
             subtitle: modelData.tagline
             iconSource: modelData.icon
             onActivated: root.openApp(modelData)
+            onMenuRequested: root.openAppActions(modelData, liveTile)
         }
     }
     Component {
         id: circleCard   // "Your apps"
         GtvAppCircle {
+            id: circleTile
             required property var modelData
             required property int index
             diameter: root.circleD
             text: modelData.name
             iconSource: modelData.icon
             onActivated: root.openApp(modelData)
+            onMenuRequested: root.openAppActions(modelData, circleTile)
         }
     }
     Component {
@@ -852,6 +942,7 @@ FocusScope {
                 highlightMoveDuration: 220
 
                 delegate: GtvCard {
+                    id: gridTile
                     required property var model
                     required property int index
                     cardWidth: appsGrid.tileW
@@ -860,6 +951,7 @@ FocusScope {
                     subtitle: model.ApplicationCommentRole ?? ""
                     iconSource: model.ApplicationIconRole ?? ""
                     onActivated: root.launchApp(model.ApplicationStorageIdRole, text, iconSource)
+                    onMenuRequested: root.openAppActions(root.appFromModel(gridTile.model), gridTile)
                 }
 
                 Keys.onUpPressed: (event) => {
@@ -1240,7 +1332,16 @@ FocusScope {
             actionList.currentIndex = 0;
             actionList.forceActiveFocus();
         }
-        onClosed: if (returnTo) returnTo.forceActiveFocus()
+        // The tile is gone after "Remove from Your apps": land on the row instead
+        onClosed: {
+            if (returnTo) {
+                returnTo.forceActiveFocus();
+            } else if (root.currentPage === 0 && yourAppsRow.visible) {
+                yourAppsRow.forceActiveFocus();
+            } else {
+                root.focusTabBar();
+            }
+        }
 
         QQC2.Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.55) }
         background: Kirigami.ShadowedRectangle {
