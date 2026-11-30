@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: MIT
 // Curated media-only catalogue for the Google TV-style homescreen.
 //
-// Home ("Your apps", hero fallback) and the "Top picks" playback target are
-// built ONLY from this whitelist: multimedia, streaming, music and TV apps.
-// Web browsers and everything else stay in the Apps tab.
+// Home ("Your apps", hero fallback) and the "Top picks" playback target show
+// multimedia apps only: everything on this whitelist first (in this order, with
+// these taglines), then any other installed app whose .desktop Categories mark
+// it as audio / video / TV (Flatpaks included), alphabetically. Media *tools*
+// (editors, recorders, mixers, settings) and web browsers stay in the Apps tab.
 //
 // An app is recognised whether it comes from a distro .desktop file, a Flatpak
 // (exports are on XDG_DATA_DIRS) or an AppImage (integrated into
@@ -93,28 +95,81 @@ function isBrowser(storageId, categories) {
     return false;
 }
 
+// freedesktop.org categories that make an app a media app ...
+var mediaCategories = ["AudioVideo", "Video", "Audio", "TV", "Music", "Player"];
+// ... unless it is a tool rather than something you watch or listen with.
+var toolCategories = ["AudioVideoEditing", "Recorder", "Mixer", "Sequencer", "Midi", "DiscBurning",
+                      "Settings", "HardwareSettings", "Development", "Engineering", "Graphics",
+                      "Photography", "Scanning", "OCR"];
+// Media-category apps that are still tools (audio routing, effects, capture).
+var toolNames = ["pavucontrol", "easyeffects", "pulseeffects", "helvum", "qpwgraph", "carla",
+                 "obs", "com.obsproject", "kdenlive", "shotcut", "audacity", "ardour", "handbrake",
+                 "soundconverter", "kamoso", "cheese", "snapshot", "webcamoid", "guvcview"];
+
+function isMediaApp(storageId, categories) {
+    var cats = categories || [];
+    var media = false;
+    for (var i = 0; i < cats.length; ++i) {
+        if (toolCategories.indexOf(cats[i]) !== -1) {
+            return false;
+        }
+        if (mediaCategories.indexOf(cats[i]) !== -1) {
+            media = true;
+        }
+    }
+    if (!media) {
+        return false;
+    }
+    var id = normaliseId(storageId).toLowerCase();
+    for (var j = 0; j < toolNames.length; ++j) {
+        if (id.indexOf(toolNames[j]) !== -1) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Tag for an app found by its categories (not on the whitelist).
+function categoryTag(categories) {
+    var cats = categories || [];
+    var has = function (c) { return cats.indexOf(c) !== -1; };
+    if (has("TV")) {
+        return "LIVE TV";
+    }
+    if ((has("Audio") || has("Music")) && !has("Video")) {
+        return "MUSIC";
+    }
+    if (has("Player")) {
+        return "PLAYER";
+    }
+    return "VIDEO";
+}
+
 function isLive(app) {
     return liveTags.indexOf(app.tag) !== -1;
 }
 
 // Annotate an app info object { name, icon, comment, storageId, categories }
 // with { id, rank, curated, denied, tag, tagline, key }.
-// `curated` = on the whitelist (and not a browser); `denied` = everything else.
+// `curated` = a media app for Home: on the whitelist, or found by its categories
+// (rank after the whitelist); `denied` = everything else (browsers, utilities).
 function describe(info) {
     var browser = isBrowser(info.storageId, info.categories);
     var idx = browser ? -1 : curatedIndex(info.storageId, info.name);
     var entry = idx >= 0 ? curated[idx] : null;
+    var byCategory = !browser && idx < 0 && isMediaApp(info.storageId, info.categories);
     var id = normaliseId(info.storageId);
+    var media = idx >= 0 || byCategory;
     return {
         name: info.name,
         icon: info.icon,
         comment: info.comment,
         storageId: info.storageId,
         id: id,
-        rank: idx,
-        curated: idx >= 0,
-        denied: idx < 0,
-        tag: entry ? entry.tag : "",
+        rank: idx >= 0 ? idx : (byCategory ? curated.length : -1),
+        curated: media,
+        denied: !media,
+        tag: entry ? entry.tag : (byCategory ? categoryTag(info.categories) : ""),
         tagline: entry ? entry.tagline : (info.comment || ""),
         key: entry ? entry.key : id
     };

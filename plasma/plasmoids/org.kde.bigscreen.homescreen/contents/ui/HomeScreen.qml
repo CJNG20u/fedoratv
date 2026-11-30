@@ -357,10 +357,12 @@ FocusScope {
         }
         return out;
     }
-    // One entry per whitelist key (e.g. a distro + a Flatpak Kodi -> first wins)
+    // One entry per whitelist key / app id (e.g. a distro + a Flatpak Kodi -> first wins)
     readonly property var curatedApps: {
         const seen = {};
-        return installedApps.filter(a => a.curated).sort((a, b) => a.rank - b.rank).filter(a => {
+        // Whitelist order first, then apps found by their categories alphabetically
+        return installedApps.filter(a => a.curated)
+            .sort((a, b) => (a.rank - b.rank) || String(a.name).localeCompare(String(b.name))).filter(a => {
             if (seen[a.key]) {
                 return false;
             }
