@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh fedoratv homescreen feeds hourly
+
+[Timer]
+OnStartupSec=20s
+OnUnitActiveSec=1h
+RandomizedDelaySec=3min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

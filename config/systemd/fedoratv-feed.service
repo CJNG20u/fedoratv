@@ -1,0 +1,11 @@
+[Unit]
+Description=fedoratv homescreen: integrate media AppImages, refresh live feeds (Stremio, addons, YouTube)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I %h/.local/share/fedoratv/scripts/fedoratv-appimages.py
+ExecStart=/usr/bin/python3 -I %h/.local/share/fedoratv/scripts/fedoratv-feed.py
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=10min

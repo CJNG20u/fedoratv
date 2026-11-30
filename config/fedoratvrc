@@ -1,0 +1,12 @@
+# fedoratv settings (KConfig / INI). install.sh writes your answers here with
+# kwriteconfig6; afterwards change them from the weather chip in the top bar
+# (or Settings > Weather). Nothing here needs editing by hand.
+
+[Weather]
+# City shown in the top-bar weather chip (resolved with Open-Meteo geocoding)
+city=New York
+# F or C
+unit=F
+# Filled in automatically from the city on first start
+latitude=
+longitude=

@@ -1,0 +1,18 @@
+# Template for ~/.config/plasma-bigscreen-inputhandlerrc (Plasma Bigscreen's
+# remote / CEC / gamepad input handler). Every key is commented out, so the
+# stock defaults apply. Uncomment only what you want to change, then restart
+# the session (or: systemctl --user restart plasma-plasmashell.service).
+# install.sh copies this file only if you don't already have one.
+
+[General]
+# HDMI-CEC: control the homescreen with your TV's own remote
+#CecEnabled=true
+# Make this PC the active HDMI source when Bigscreen starts
+#ClaimActiveSource=true
+# Gamepads (SDL) as D-pad remotes
+#GameControllerEnabled=true
+# Ignore remote/gamepad input while a fullscreen app handles it itself
+#AutoSuppressInput=true
+# Comma-separated controller ids to ignore / whose Start button stays disabled
+#DisabledControllers=
+#StartButtonDisabledWhenSuppressedControllers=

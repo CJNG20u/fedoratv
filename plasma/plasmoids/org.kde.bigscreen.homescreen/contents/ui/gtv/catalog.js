@@ -1,0 +1,119 @@
+// SPDX-FileCopyrightText: 2026 fedoratv contributors
+// SPDX-License-Identifier: MIT
+// Curated media-only catalogue for the Google TV-style homescreen.
+//
+// Home ("Your apps", hero fallback) and the "Top picks" playback target are
+// built ONLY from this whitelist: multimedia, streaming, music and TV apps.
+// Web browsers and everything else stay in the Apps tab.
+//
+// An app is recognised whether it comes from a distro .desktop file, a Flatpak
+// (exports are on XDG_DATA_DIRS) or an AppImage (integrated into
+// ~/.local/share/applications by scripts/fedoratv-appimages.py).
+// `match` tokens are compared (lower-case) against the storage id and app name;
+// the longest matching token wins, so "xcinemalab" never matches "xcinema".
+//
+// Custom hero artwork for apps: ~/.local/share/fedoratv/backdrops/<key>.jpg
+
+.pragma library
+
+// Order = order in "Your apps"
+var curated = [
+    { key: "xcinemalab",   match: ["xcinemalab", "xcinema-lab", "xcinema lab"],   tag: "STREAMING",    tagline: "Movies and series on demand" },
+    { key: "xcinema",      match: ["xcinema"],                                    tag: "STREAMING",    tagline: "Movies and series on demand" },
+    { key: "stremio",      match: ["stremio"],                                    tag: "STREAMING",    tagline: "Movies, series and live TV in one place" },
+    { key: "nuvio",        match: ["nuvio"],                                      tag: "STREAMING",    tagline: "Stream movies and shows" },
+    { key: "xlab-tv",      match: ["xlab-tv", "xlabtv", "xlab tv", "xlab.tv"],    tag: "LIVE TV",      tagline: "Live channels and the TV guide" },
+    { key: "youtube",      match: ["youtube"],                                    tag: "VIDEO",        tagline: "Videos, music and live streams" },
+    { key: "freetube",     match: ["freetube"],                                   tag: "VIDEO",        tagline: "YouTube without the tracking" },
+    { key: "plex",         match: ["tv.plex", "plex"],                            tag: "STREAMING",    tagline: "Your media, plus free movies and live TV" },
+    { key: "jellyfin",     match: ["jellyfin"],                                   tag: "STREAMING",    tagline: "Stream from your personal media server" },
+    { key: "kodi",         match: ["kodi", "xbmc"],                               tag: "MEDIA CENTER", tagline: "Your library, add-ons and live TV" },
+    { key: "xlabplayer",   match: ["xlabplayer", "xlab-player", "xlab player"],   tag: "PLAYER",       tagline: "Play local and network media" },
+    { key: "navidrome",    match: ["navidrome"],                                  tag: "MUSIC",        tagline: "Your music collection, streamed" },
+    { key: "elisa",        match: ["org.kde.elisa", "elisa"],                     tag: "MUSIC",        tagline: "Your music library" },
+    { key: "dragonplayer", match: ["dragonplayer", "dragon player"],              tag: "PLAYER",       tagline: "Simple video player" },
+    { key: "vlc",          match: ["vlc", "videolan"],                            tag: "PLAYER",       tagline: "Plays almost any video or audio" },
+    { key: "mpv",          match: ["io.mpv.mpv", "mpv"],                          tag: "PLAYER",       tagline: "Minimal, high-quality video player" },
+    { key: "celluloid",    match: ["celluloid"],                                  tag: "PLAYER",       tagline: "Video player" }
+];
+
+// "Top picks" / hero titles open in, and show the badge of, the first
+// installed app from this list. No browser fallback.
+var players = ["xcinemalab", "xcinema", "stremio", "nuvio", "plex", "jellyfin", "kodi", "youtube"];
+
+// Never shown on Home even if a token matches (e.g. a browser named "...YouTube...").
+// Compared against the dot-separated segments of the storage id.
+var browsers = [
+    "firefox", "firefox-esr", "chrome", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
+    "brave", "brave-browser", "microsoft-edge", "microsoft-edge-stable", "edge", "vivaldi", "vivaldi-stable",
+    "librewolf", "floorp", "epiphany", "falkon"
+];
+
+// Curated tags shown in the Live tab's first row; the rest go in "Players & music"
+var liveTags = ["LIVE TV", "STREAMING", "MEDIA CENTER", "VIDEO"];
+
+function normaliseId(id) {
+    var s = String(id || "");
+    if (s.indexOf("applications:") === 0) {
+        s = s.slice(13);
+    }
+    return s.slice(-8) === ".desktop" ? s.slice(0, -8) : s;
+}
+
+// Index of the curated entry with the longest matching token, or -1
+function curatedIndex(storageId, name) {
+    var id = normaliseId(storageId).toLowerCase();
+    var n = String(name || "").toLowerCase();
+    var best = -1;
+    var bestLen = 0;
+    for (var i = 0; i < curated.length; ++i) {
+        var m = curated[i].match;
+        for (var j = 0; j < m.length; ++j) {
+            if (m[j].length > bestLen && (id.indexOf(m[j]) !== -1 || n.indexOf(m[j]) !== -1)) {
+                best = i;
+                bestLen = m[j].length;
+            }
+        }
+    }
+    return best;
+}
+
+function isBrowser(storageId, categories) {
+    if ((categories || []).indexOf("WebBrowser") !== -1) {
+        return true;
+    }
+    var parts = normaliseId(storageId).toLowerCase().split(".");
+    for (var i = 0; i < parts.length; ++i) {
+        if (browsers.indexOf(parts[i]) !== -1) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function isLive(app) {
+    return liveTags.indexOf(app.tag) !== -1;
+}
+
+// Annotate an app info object { name, icon, comment, storageId, categories }
+// with { id, rank, curated, denied, tag, tagline, key }.
+// `curated` = on the whitelist (and not a browser); `denied` = everything else.
+function describe(info) {
+    var browser = isBrowser(info.storageId, info.categories);
+    var idx = browser ? -1 : curatedIndex(info.storageId, info.name);
+    var entry = idx >= 0 ? curated[idx] : null;
+    var id = normaliseId(info.storageId);
+    return {
+        name: info.name,
+        icon: info.icon,
+        comment: info.comment,
+        storageId: info.storageId,
+        id: id,
+        rank: idx,
+        curated: idx >= 0,
+        denied: idx < 0,
+        tag: entry ? entry.tag : "",
+        tagline: entry ? entry.tagline : (info.comment || ""),
+        key: entry ? entry.key : id
+    };
+}

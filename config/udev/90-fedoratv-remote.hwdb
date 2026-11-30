@@ -1,0 +1,17 @@
+# Template: remap non-standard USB remote buttons to keys Plasma Bigscreen understands.
+# Optional - only needed if some remote buttons do nothing. Fill in VID/PID (uppercase, 4 hex digits) and scancodes from `sudo evtest`.
+#
+# Install:   sudo cp 90-fedoratv-remote.hwdb /etc/udev/hwdb.d/ && sudo systemd-hwdb update && sudo udevadm trigger -s input
+# Rollback:  sudo rm /etc/udev/hwdb.d/90-fedoratv-remote.hwdb && sudo systemd-hwdb update && sudo udevadm trigger -s input
+# (then unplug/replug the remote's USB receiver)
+#
+# Match line: b0003 = USB bus, v<VENDOR>, p<PRODUCT>
+evdev:input:b0003vXXXXpYYYY*
+# OK/Select sending KEY_SELECT -> Enter (stock Bigscreen delegates only react to Return/Enter)
+# KEYBOARD_KEY_<scancode>=enter
+# "Back" sending KEY_BACKSPACE or something odd -> Back
+# KEYBOARD_KEY_<scancode>=back
+# "Home" sending KEY_HOME / KEY_MENU / vendor code -> HomePage (bound to "Toggle Bigscreen Home Screen")
+# KEYBOARD_KEY_<scancode>=homepage
+# "Menu"/"Settings" button -> menu (bound to "Tasks overview") or config (bound to Bigscreen Settings)
+# KEYBOARD_KEY_<scancode>=menu

@@ -1,0 +1,425 @@
+// SPDX-FileCopyrightText: 2026 fedoratv contributors
+// SPDX-License-Identifier: MIT
+// Google TV-style full-bleed hero. Spans the full width of the screen and the
+// top ~62% of it, behind the nav bar. No box, no rounded corners.
+//
+// Layers (bottom to top): backdrop artwork (cross-fades, slow push-in)
+//   -> top scrim (nav bar legibility) -> left vignette (title legibility)
+//   -> bottom-to-top fade into solid #0B0D12 (rows sit over it seamlessly)
+//   -> text (tag, title logo or title, "Trending | ..." line, Watch button) + dots bottom-right.
+//
+// D-pad: Left/Right = previous/next item, OK = open, Menu = actions,
+// Up/Down = leave. Auto-advances every 9s while not focused.
+//
+// items: [{ kind: "title"|"app", title, tag, synopsis, backdrop, logo, icon, key, id }]
+// App items without a backdrop use ~/.local/share/fedoratv/backdrops/<key>.jpg
+// when present, otherwise an accent wash with a large icon.
+
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Layouts
+import QtQuick.Window
+import QtQuick.Controls as QQC2
+import QtCore
+import Qt.labs.folderlistmodel
+import org.kde.kirigami as Kirigami
+import org.kde.bigscreen as Bigscreen
+
+FocusScope {
+    id: hero
+
+    signal navigateUp()
+    signal navigateDown()
+    signal gotFocus()
+    signal launchRequested(var item)
+    signal menuRequested(var item)
+
+    property var items: []
+    property int index: 0
+    property real sideMargin: 96 * u
+    // Height of the band at the bottom that the first row overlaps
+    property real overlap: 150 * u
+    readonly property color pageColor: "#0B0D12"
+
+    readonly property real u: Math.max(0.6, Screen.height / 1080)
+    readonly property var current: items.length > 0 ? items[Math.min(index, items.length - 1)] : null
+
+    Layout.fillWidth: true
+    visible: items.length > 0
+    activeFocusOnTab: true
+
+    onItemsChanged: if (index >= items.length) index = 0
+    onActiveFocusChanged: if (activeFocus) hero.gotFocus()
+
+    Timer {
+        interval: 9000
+        repeat: true
+        running: hero.visible && !hero.activeFocus && hero.items.length > 1
+        onTriggered: hero.index = (hero.index + 1) % hero.items.length
+    }
+
+    Keys.onPressed: (event) => {
+        switch (event.key) {
+        case Qt.Key_Left:
+            if (index > 0) {
+                Bigscreen.NavigationSoundEffects.playMovingSound();
+                index--;
+            }
+            event.accepted = true;
+            break;
+        case Qt.Key_Right:
+            if (index < items.length - 1) {
+                Bigscreen.NavigationSoundEffects.playMovingSound();
+                index++;
+            }
+            event.accepted = true;
+            break;
+        case Qt.Key_Up:
+            hero.navigateUp();
+            event.accepted = true;
+            break;
+        case Qt.Key_Down:
+            hero.navigateDown();
+            event.accepted = true;
+            break;
+        case Qt.Key_Return:
+        case Qt.Key_Enter:
+        case Qt.Key_Select:
+        case Qt.Key_Space:
+            if (!event.isAutoRepeat && hero.current) {
+                hero.launchRequested(hero.current);
+            }
+            event.accepted = true;
+            break;
+        case Qt.Key_Menu:
+        case Qt.Key_Context1:
+            if (!event.isAutoRepeat && hero.current) {
+                hero.menuRequested(hero.current);
+            }
+            event.accepted = true;
+            break;
+        default:
+            event.accepted = false;
+        }
+    }
+
+    // ---- Artwork source --------------------------------------------------
+    readonly property url customDir: StandardPaths.writableLocation(StandardPaths.GenericDataLocation) + "/fedoratv/backdrops/"
+    FolderListModel {
+        id: customFiles
+        folder: hero.customDir
+        nameFilters: ["*.jpg", "*.jpeg", "*.png", "*.webp"]
+        showDirs: false
+        caseSensitive: false
+    }
+    readonly property var customNames: {
+        const names = {};
+        for (let i = 0; i < customFiles.count; ++i) {
+            const f = String(customFiles.get(i, "fileName"));
+            names[f.toLowerCase()] = f;
+        }
+        return names;
+    }
+    function artFor(item) {
+        if (!item) {
+            return "";
+        }
+        if (item.backdrop) {
+            return item.backdrop;
+        }
+        for (const k of [item.key, item.id]) {
+            for (const ext of ["jpg", "jpeg", "png", "webp"]) {
+                const f = hero.customNames[String(k || "").toLowerCase() + "." + ext];
+                if (f) {
+                    return hero.customDir + f;
+                }
+            }
+        }
+        return "";
+    }
+    readonly property string artSource: artFor(current)
+
+    // Colour of the artwork (or app icon): tints the no-artwork wash and the page glow
+    Kirigami.ImageColors {
+        id: artColors
+        source: hero.artSource ? hero.artSource : (hero.current ? hero.current.icon : "")
+    }
+    readonly property color accent: artColors.dominant.a > 0 ? artColors.dominant : "#3c4a5f"
+
+    // ---- Background: accent wash, visible when there is no artwork ---------
+    Rectangle {
+        anchors.fill: parent
+        gradient: Gradient {
+            orientation: Gradient.Horizontal
+            GradientStop { position: 0.0; color: hero.pageColor }
+            GradientStop { position: 1.0; color: Qt.rgba(hero.accent.r * 0.7, hero.accent.g * 0.7, hero.accent.b * 0.7, 1) }
+        }
+    }
+    Kirigami.Icon {
+        visible: !hero.artSource && !!hero.current
+        anchors {
+            right: parent.right
+            rightMargin: hero.sideMargin + 40 * hero.u
+            verticalCenter: parent.verticalCenter
+            verticalCenterOffset: -hero.overlap * 0.25
+        }
+        width: hero.height * 0.42
+        height: width
+        source: hero.current ? hero.current.icon : ""
+        opacity: 0.9
+    }
+
+    // ---- Backdrop with cross-fade ------------------------------------------
+    // `back` keeps showing the previous image while `front` loads the new one.
+    Image {
+        id: back
+        anchors.fill: parent
+        fillMode: Image.PreserveAspectCrop
+        asynchronous: true
+        sourceSize.width: 1280
+    }
+    Image {
+        id: front
+        anchors.fill: parent
+        fillMode: Image.PreserveAspectCrop
+        asynchronous: true
+        sourceSize.width: 1280
+        transformOrigin: Item.Right
+        opacity: 0
+        onStatusChanged: {
+            if (status === Image.Ready) {
+                fadeIn.restart();
+                pushIn.restart();
+            }
+        }
+        NumberAnimation on opacity {
+            id: fadeIn
+            running: false
+            to: 1
+            duration: 700
+            easing.type: Easing.InOutQuad
+        }
+        NumberAnimation on scale {
+            id: pushIn
+            running: false
+            from: 1.0
+            to: 1.05
+            duration: 12000
+            easing.type: Easing.OutQuad
+        }
+    }
+    onArtSourceChanged: {
+        fadeIn.stop();
+        pushIn.stop();
+        back.source = front.status === Image.Ready ? front.source : "";
+        front.opacity = 0;
+        front.scale = 1.0;
+        front.source = artSource;
+    }
+    Component.onCompleted: front.source = artSource
+
+    // ---- Scrims ------------------------------------------------------------
+    // Top: keeps the nav bar legible over bright artwork
+    Rectangle {
+        anchors {
+            left: parent.left
+            right: parent.right
+            top: parent.top
+        }
+        height: parent.height * 0.32
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: Qt.rgba(0.043, 0.051, 0.071, 0.62) }
+            GradientStop { position: 1.0; color: Qt.rgba(0.043, 0.051, 0.071, 0.0) }
+        }
+    }
+    // Left vignette behind the title text
+    Rectangle {
+        anchors {
+            left: parent.left
+            top: parent.top
+            bottom: parent.bottom
+        }
+        width: parent.width * 0.62
+        gradient: Gradient {
+            orientation: Gradient.Horizontal
+            GradientStop { position: 0.0;  color: Qt.rgba(0.043, 0.051, 0.071, 0.82) }
+            GradientStop { position: 0.45; color: Qt.rgba(0.043, 0.051, 0.071, 0.50) }
+            GradientStop { position: 1.0;  color: Qt.rgba(0.043, 0.051, 0.071, 0.0) }
+        }
+    }
+    // Bottom-to-top fade into the solid page colour
+    Rectangle {
+        anchors {
+            left: parent.left
+            right: parent.right
+            bottom: parent.bottom
+        }
+        height: parent.height * 0.58
+        gradient: Gradient {
+            GradientStop { position: 0.0;  color: Qt.rgba(0.043, 0.051, 0.071, 0.0) }
+            GradientStop { position: 0.45; color: Qt.rgba(0.043, 0.051, 0.071, 0.55) }
+            GradientStop { position: 0.78; color: hero.pageColor }
+            GradientStop { position: 1.0;  color: hero.pageColor }
+        }
+    }
+
+    // ---- Text block (left) -------------------------------------------------
+    ColumnLayout {
+        id: textBlock
+        anchors {
+            left: parent.left
+            leftMargin: hero.sideMargin
+            bottom: parent.bottom
+            bottomMargin: hero.overlap + 20 * hero.u
+        }
+        width: parent.width * 0.52
+        spacing: 8 * hero.u
+
+        // Provider / category tag, e.g. "TMDB · MOVIE · SCIENCE FICTION"
+        QQC2.Label {
+            Layout.fillWidth: true
+            text: hero.current ? (hero.current.tag || "") : ""
+            visible: text.length > 0
+            color: Qt.rgba(1, 1, 1, 0.78)
+            font.pixelSize: 17 * hero.u
+            font.weight: Font.DemiBold
+            font.letterSpacing: 1.6 * hero.u
+            font.capitalization: Font.AllUppercase
+            elide: Text.ElideRight
+        }
+        // Official title logo when the feed has one (like Google TV) ...
+        Image {
+            id: titleLogo
+            Layout.preferredWidth: Math.min(textBlock.width * 0.8, implicitWidth * (Layout.preferredHeight / Math.max(1, implicitHeight)))
+            Layout.preferredHeight: 128 * hero.u
+            Layout.topMargin: 6 * hero.u
+            Layout.bottomMargin: 6 * hero.u
+            visible: status === Image.Ready
+            source: hero.current && hero.current.logo ? hero.current.logo : ""
+            fillMode: Image.PreserveAspectFit
+            horizontalAlignment: Image.AlignLeft
+            asynchronous: true
+            sourceSize.height: 256
+        }
+        // ... otherwise the title: large, regular weight. 76px at 1080p = 38sp (TV: 1sp = 2px)
+        QQC2.Label {
+            Layout.fillWidth: true
+            visible: !titleLogo.visible
+            text: hero.current ? hero.current.title : ""
+            color: "white"
+            font.pixelSize: 76 * hero.u
+            font.weight: Font.Normal
+            font.letterSpacing: -0.6 * hero.u
+            elide: Text.ElideRight
+            maximumLineCount: 1
+        }
+        // Single-line "Trending | ..." synopsis
+        QQC2.Label {
+            Layout.fillWidth: true
+            text: hero.current ? (hero.current.synopsis || "") : ""
+            visible: text.length > 0
+            color: Qt.rgba(1, 1, 1, 0.80)
+            font.pixelSize: 21 * hero.u
+            elide: Text.ElideRight
+            maximumLineCount: 1
+            wrapMode: Text.NoWrap
+        }
+
+        // "Watch" button carries the hero's focus ring (OK = open, Menu = more)
+        Row {
+            Layout.topMargin: 12 * hero.u
+            spacing: 18 * hero.u
+
+            Kirigami.ShadowedRectangle {
+                width: watchRow.implicitWidth + 48 * hero.u
+                height: 52 * hero.u
+                radius: height / 2
+                color: hero.activeFocus ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.16)
+                shadow.size: hero.activeFocus ? 18 * hero.u : 0
+                shadow.yOffset: hero.activeFocus ? 6 * hero.u : 0
+                shadow.color: Qt.rgba(0, 0, 0, 0.45)
+                scale: hero.activeFocus ? 1.07 : 1.0
+                transformOrigin: Item.Left
+                Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                Behavior on color { ColorAnimation { duration: 150 } }
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: -4 * hero.u
+                    radius: height / 2
+                    color: "transparent"
+                    border.width: 2.5 * hero.u
+                    border.color: "#FFFFFF"
+                    visible: hero.activeFocus
+                }
+                Row {
+                    id: watchRow
+                    anchors.centerIn: parent
+                    spacing: 8 * hero.u
+                    Kirigami.Icon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 26 * hero.u
+                        height: width
+                        source: hero.current && hero.current.kind === "app" ? "go-next" : "media-playback-start"
+                        isMask: true
+                        color: hero.activeFocus ? "#111111" : "white"
+                    }
+                    QQC2.Label {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: hero.current && hero.current.kind === "app" ? i18n("Open") : i18n("Watch")
+                        font.pixelSize: 22 * hero.u
+                        font.weight: Font.DemiBold
+                        color: hero.activeFocus ? "#111111" : "white"
+                    }
+                }
+            }
+            QQC2.Label {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: hero.activeFocus && !!hero.current && hero.current.kind !== "app"
+                text: i18n("Menu for more options")
+                color: Qt.rgba(1, 1, 1, 0.6)
+                font.pixelSize: 17 * hero.u
+            }
+        }
+    }
+
+    // ---- Pagination dots (bottom-right of the hero area) -------------------
+    Row {
+        anchors {
+            right: parent.right
+            rightMargin: hero.sideMargin
+            verticalCenter: textBlock.bottom
+            verticalCenterOffset: -26 * hero.u
+        }
+        spacing: 9 * hero.u
+        visible: hero.items.length > 1
+        Repeater {
+            model: hero.items.length
+            delegate: Rectangle {
+                required property int index
+                anchors.verticalCenter: parent.verticalCenter
+                width: (index === hero.index ? 26 : 9) * hero.u
+                height: 9 * hero.u
+                radius: height / 2
+                color: index === hero.index ? "white" : Qt.rgba(1, 1, 1, 0.38)
+                Behavior on width { NumberAnimation { duration: 150 } }
+            }
+        }
+    }
+
+    TapHandler {
+        onTapped: {
+            hero.forceActiveFocus();
+            if (hero.current) {
+                hero.launchRequested(hero.current);
+            }
+        }
+        onLongPressed: {
+            hero.forceActiveFocus();
+            if (hero.current) {
+                hero.menuRequested(hero.current);
+            }
+        }
+    }
+}
