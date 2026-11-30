@@ -22,7 +22,9 @@ var curated = [
     { key: "xcinema",      match: ["xcinema"],                                    tag: "STREAMING",    tagline: "Movies and series on demand" },
     { key: "stremio",      match: ["stremio"],                                    tag: "STREAMING",    tagline: "Movies, series and live TV in one place" },
     { key: "nuvio",        match: ["nuvio"],                                      tag: "STREAMING",    tagline: "Stream movies and shows" },
-    { key: "xlab-tv",      match: ["xlab-tv", "xlabtv", "xlab tv", "xlab.tv"],    tag: "LIVE TV",      tagline: "Live channels and the TV guide" },
+    // xStreamLab (formerly xlab-tv): io.github.cjng20u.xstreamlab
+    { key: "xlab-tv",      match: ["xstreamlab", "xstream-lab", "xstream lab", "xlab-tv", "xlabtv", "xlab tv", "xlab.tv"],
+                                                                                  tag: "LIVE TV",      tagline: "Live channels and the TV guide" },
     { key: "youtube",      match: ["youtube"],                                    tag: "VIDEO",        tagline: "Videos, music and live streams" },
     { key: "freetube",     match: ["freetube"],                                   tag: "VIDEO",        tagline: "YouTube without the tracking" },
     { key: "plex",         match: ["tv.plex", "plex"],                            tag: "STREAMING",    tagline: "Your media, plus free movies and live TV" },
