@@ -31,7 +31,7 @@ VERBOSE = "-v" in sys.argv
 
 # key -> (match tokens, display name, icon, categories). Keep in sync with catalog.js.
 WHITELIST = {
-    "xcinemalab":   (["xcinemalab", "xcinema-lab", "xcinema_lab"], "xCinema Lab", "video-x-generic", "AudioVideo;Video;Player;"),
+    "xflowlab":     (["xflowlab", "xflow-lab", "xflow_lab", "xcinemalab", "xcinema-lab", "xcinema_lab"], "xFlowLab", "video-x-generic", "AudioVideo;Video;Player;"),
     "xcinema":      (["xcinema"],                 "xCinema",       "video-x-generic",  "AudioVideo;Video;Player;"),
     "stremio":      (["stremio"],                 "Stremio",       "video-x-generic",  "AudioVideo;Video;Player;"),
     "nuvio":        (["nuvio"],                   "Nuvio",         "video-x-generic",  "AudioVideo;Video;Player;"),

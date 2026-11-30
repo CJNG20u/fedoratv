@@ -16,14 +16,14 @@ fedoratv replaces the KDE Plasma Bigscreen homescreen on Fedora with a Google TV
 ## Why fedoratv?
 
 - **Feels like a TV, not a desktop.** Big artwork, poster rows and focus rings you can read from the couch, and every screen works with just a D-pad, OK, Back and Menu.
-- **Fills itself in.** Trending movies, series and YouTube appear on first launch, and the add-ons you already use in Stremio, Nuvio or xCinema become rows automatically.
+- **Fills itself in.** Trending movies, series and YouTube appear on first launch, and the add-ons you already use in Stremio, Nuvio or xFlowLab become rows automatically.
 - **Finds your apps.** Stremio, Kodi, xStreamLab, Jellyfin, Spotify and other media apps show up on Home on their own, including Flatpaks. Add or remove anything with the Menu button.
 - **Easy to undo.** Everything lives in your home folder, your old setup is backed up on first install, and one command puts the stock homescreen back.
 
 ## Features
 
 - **Google TV layout** — An edge-to-edge hero across the top of the screen with real backdrops, title logos and gradient scrims. A pill navigation bar (Search · Home · Live · Apps · Watchlist), a "Top picks for you" poster row, a circular "Your apps" row and 10-foot focus rings.
-- **Live feeds, zero setup** — Top movies and series from Stremio's Cinemeta for the hero and Top picks; a title opens straight to its page in Stremio. Your installed Stremio / Nuvio / xCinema add-on catalogs become rows. **Trending on YouTube** comes from public Piped/Invidious APIs with an RSS fallback and opens in FreeTube.
+- **Live feeds, zero setup** — Top movies and series from Stremio's Cinemeta for the hero and Top picks; a title opens straight to its page in Stremio. Your installed Stremio / Nuvio / xFlowLab add-on catalogs become rows. **Trending on YouTube** comes from public Piped/Invidious APIs with an RSS fallback and opens in FreeTube.
 - **Automatic media-app detection** — Scans regular apps, Flatpaks (user and system) and whitelisted AppImages. Any app whose launcher says it's for video, audio, TV or music lands on Home; editors, recorders, mixers, settings and web browsers stay in the Apps tab. Favourites like Stremio, Nuvio, xStreamLab and Kodi always come first.
 - **Your apps, your way** — Press **Menu** on any app (Home, Live or the Apps tab) to **Add to Your apps** or **Remove from Your apps**. Your choices survive updates.
 - **Watchlist** — Press **Menu** on any title to save it, then find it under the **+** tab.
@@ -149,7 +149,7 @@ Settings live in KConfig (`~/.config/fedoratvrc` and the plasmoid config); feeds
 
 ## Privacy
 
-- **Network requests** — fedoratv contacts Stremio's Cinemeta, metahub.space (artwork), Piped/Invidious instances, i.ytimg.com and YouTube RSS, Open-Meteo (weather, plus your city name for geocoding), and any add-ons you already installed in Stremio, Nuvio or xCinema.
+- **Network requests** — fedoratv contacts Stremio's Cinemeta, metahub.space (artwork), Piped/Invidious instances, i.ytimg.com and YouTube RSS, Open-Meteo (weather, plus your city name for geocoding), and any add-ons you already installed in Stremio, Nuvio or xFlowLab.
 - **Add-on URLs** can contain account tokens. They are read locally and never written to the cache or logs.
 
 ## Related

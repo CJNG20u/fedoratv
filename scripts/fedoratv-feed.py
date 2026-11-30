@@ -11,7 +11,7 @@ Sources
   1. Stremio Cinemeta "top" catalogs (movies + series): hero + "Top picks for you".
      Real 1280x720 backgrounds, title logos, posters.
   2. Personal catalogs from addons the user already installed in Stremio / Nuvio /
-     xCinema: their local data folders are searched for addon manifest URLs, and
+     xCinema / xFlowLab: their local data folders are searched for addon manifest URLs, and
      each addon's browseable catalogs become rows. Addon URLs are never written to
      the cache or logs (they can contain account tokens).
   3. "Trending on YouTube": Piped / Invidious public APIs. If all are down, the
@@ -64,6 +64,7 @@ ADDON_APP_GLOBS = [
     ".local/share/com.stremio*", ".var/app/com.stremio.Stremio",
     ".config/[Nn]uvio*", ".local/share/[Nn]uvio*", ".var/app/*[Nn]uvio*",
     ".config/[Xx][Cc]inema*", ".local/share/[Xx][Cc]inema*", ".var/app/*[Xx][Cc]inema*",
+    ".config/[Xx][Ff]low*", ".local/share/[Xx][Ff]low*", ".var/app/*[Xx][Ff]low*",
 ]
 MANIFEST_RE = re.compile(rb"https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{4,400}?/manifest\.json")
 SKIP_ADDON_HOSTS = ("v3-cinemeta.strem.io", "cinemeta-catalogs.strem.io", "opensubtitles", "watchhub.strem.io")

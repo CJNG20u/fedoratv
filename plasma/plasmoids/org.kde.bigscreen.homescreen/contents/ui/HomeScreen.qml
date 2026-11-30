@@ -627,7 +627,7 @@ FocusScope {
                             run: () => root.openApp(p, deep ? item.deeplink : "") });
             }
             if (playerApps.length === 0) {
-                acts.push({ text: i18n("Install Stremio, Nuvio, xCinema, Kodi… to watch"),
+                acts.push({ text: i18n("Install Stremio, Nuvio, xFlowLab, Kodi… to watch"),
                             icon: "dialog-information", run: () => {} });
             }
             const saved = inWatchlist(item);

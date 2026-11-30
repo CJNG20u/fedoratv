@@ -12,7 +12,7 @@
 // (exports are on XDG_DATA_DIRS) or an AppImage (integrated into
 // ~/.local/share/applications by scripts/fedoratv-appimages.py).
 // `match` tokens are compared (lower-case) against the storage id and app name;
-// the longest matching token wins, so "xcinemalab" never matches "xcinema".
+// the longest matching token wins, so "xflowlab" / "xcinemalab" never match "xcinema".
 //
 // Custom hero artwork for apps: ~/.local/share/fedoratv/backdrops/<key>.jpg
 
@@ -20,7 +20,9 @@
 
 // Order = order in "Your apps"
 var curated = [
-    { key: "xcinemalab",   match: ["xcinemalab", "xcinema-lab", "xcinema lab"],   tag: "STREAMING",    tagline: "Movies and series on demand" },
+    // xFlowLab (formerly xCinemaLab): io.github.cjng20u.xflowlab
+    { key: "xflowlab",     match: ["xflowlab", "xflow-lab", "xflow lab", "xcinemalab", "xcinema-lab", "xcinema lab"],
+                                                                                  tag: "STREAMING",    tagline: "Movies and series on demand" },
     { key: "xcinema",      match: ["xcinema"],                                    tag: "STREAMING",    tagline: "Movies and series on demand" },
     { key: "stremio",      match: ["stremio"],                                    tag: "STREAMING",    tagline: "Movies, series and live TV in one place" },
     { key: "nuvio",        match: ["nuvio"],                                      tag: "STREAMING",    tagline: "Stream movies and shows" },
@@ -43,7 +45,7 @@ var curated = [
 
 // "Top picks" / hero titles open in, and show the badge of, the first
 // installed app from this list. No browser fallback.
-var players = ["xcinemalab", "xcinema", "stremio", "nuvio", "plex", "jellyfin", "kodi", "youtube"];
+var players = ["xflowlab", "xcinema", "stremio", "nuvio", "plex", "jellyfin", "kodi", "youtube"];
 
 // Never shown on Home even if a token matches (e.g. a browser named "...YouTube...").
 // Compared against the dot-separated segments of the storage id.
