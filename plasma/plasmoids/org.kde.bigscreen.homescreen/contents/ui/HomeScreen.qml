@@ -115,7 +115,7 @@ FocusScope {
 
     // ---- Back key: content -> nav bar -> Home tab -> home overlay ----------
     Bigscreen.BackHandler.enabled: !titleLaunchOverlay.visible && !tabHome.activeFocus
-        && !actionsPopup.opened && !weatherDialog.opened
+        && !actionsPopup.opened && !weatherDialog.opened && !youtubeDialog.opened
     Bigscreen.BackHandler.onActivated: {
         Bigscreen.NavigationRumble.playNavigationRumble();
         if (root.tabBarHasFocus()) {
@@ -470,9 +470,32 @@ FocusScope {
             [{ key: "automatic", name: i18n("Automatic"), icon: "view-refresh" }].concat(playerApps),
             movie ? "moviePlayer" : "seriesPlayer", returnTo);
     }
-    // Where YouTube videos open: FreeTube, else a YouTube app (never a browser)
-    readonly property var videoApps: ["freetube", "youtube"].map(k => appByKey(k)).filter(a => a && a.path)
-    readonly property var videoApp: videoApps.length > 0 ? videoApps[0] : null
+    readonly property var browserVideoApp: ({ key: "browser", name: i18n("Default Browser"), icon: "internet-web-browser" })
+    readonly property var xlabytVideoApp: ({ key: "xlabyt", name: "xLab YT", icon: "video-x-generic" })
+    property string xlabytServer: ""
+    readonly property var videoApps: {
+        const apps = Catalog.videoDesktopAdapters.map(key => appByKey(key)).filter(app => app && app.path && app.takesUri);
+        if (xlabytServer) {
+            apps.push(xlabytVideoApp);
+        }
+        return apps.concat([browserVideoApp]);
+    }
+    readonly property var videoApp: Catalog.preferredPlayer(videoApps, Plasmoid.configuration.youtubePlayer)
+
+    function runXlabyt(action, value, callback) {
+        run('python3 -I "${XDG_DATA_HOME:-$HOME/.local/share}/fedoratv/scripts/fedoratv-feed.py" --xlabyt '
+            + q(action) + " " + q(value), callback);
+    }
+
+    function chooseVideoPlayer(returnTo) {
+        const freeTube = appByKey("freetube");
+        const otherApps = videoApps.filter(app => !["freetube", "xlabyt", "browser"].includes(app.key));
+        chooseSetting(i18n("YouTube player"), [
+            { key: "automatic", name: i18n("Automatic"), icon: "view-refresh" },
+            { key: "freetube", name: "FreeTube", icon: freeTube ? freeTube.icon : "video-x-generic" },
+            xlabytVideoApp, browserVideoApp
+        ].concat(otherApps), "youtubePlayer", returnTo);
+    }
 
     // Open an app; with `url`, hand it the URL / deep link (needs the .desktop path)
     function openApp(app, url) {
@@ -513,6 +536,11 @@ FocusScope {
         // Ask for fresh feeds now; the cached copy shows meanwhile
         run("systemctl --user start --no-block fedoratv-feed.service");
         feedRetry.start();
+        runXlabyt("read", "", (code, out) => {
+            if (code === 0 && !youtubeDialog.opened) {
+                root.xlabytServer = out.trim();
+            }
+        });
     }
     Timer {     // pick up the refresh started above
         id: feedRetry
@@ -752,13 +780,29 @@ FocusScope {
             }
         }
     }
-    // A YouTube video plays in FreeTube (or a YouTube app); otherwise the menu explains
-    function playVideo(item, returnTo) {
-        if (videoApp) {
-            openApp(videoApp, item.url);
-        } else {
-            openActions(item, returnTo);
+    function openVideo(app, item) {
+        const url = Catalog.youtubeLink(item);
+        if (!url || pendingTitleLaunch) {
+            return;
         }
+        if (app.key === "browser") {
+            run("gio open " + q(url));
+        } else {
+            const fallback = code => {
+                if (code !== 0 && !root.pendingTitleLaunch) {
+                    root.openVideo(root.browserVideoApp, item);
+                }
+            };
+            if (app.key === "xlabyt") {
+                runXlabyt("open", item.id, fallback);
+            } else {
+                run("gio launch " + q(app.path) + " " + q(url), fallback);
+            }
+        }
+    }
+
+    function playVideo(item, returnTo) {
+        openVideo(videoApp, item);
     }
 
     // ---- Watchlist (applet KConfig: plasma-org.kde.plasma.desktop-appletsrc) ------
@@ -797,10 +841,7 @@ FocusScope {
         const acts = [];
         if (item.kind === "video") {
             for (const a of videoApps) {
-                acts.push({ text: i18n("Play in %1", a.name), icon: a.icon, run: () => root.openApp(a, item.url) });
-            }
-            if (videoApps.length === 0) {
-                acts.push({ text: i18n("Install FreeTube to play YouTube videos"), icon: "dialog-information", run: () => {} });
+                acts.push({ text: i18n("Play in %1", a.name), icon: a.icon, run: () => root.openVideo(a, item) });
             }
         } else {
             for (const p of playerApps) {
@@ -1199,6 +1240,11 @@ FocusScope {
                             root.openWeatherPicker(settingCard);
                         } else if (modelData.action === "moviePlayer" || modelData.action === "seriesPlayer") {
                             root.chooseTitlePlayer(modelData.action === "moviePlayer", settingCard);
+                        } else if (modelData.action === "youtubePlayer") {
+                            root.chooseVideoPlayer(settingCard);
+                        } else if (modelData.action === "xlabyt") {
+                            youtubeDialog.returnTo = settingCard;
+                            youtubeDialog.open();
                         } else {
                             root.runAction(modelData.action);
                         }
@@ -1232,6 +1278,8 @@ FocusScope {
                         model: [
                             { label: i18n("Movie player"), icon: "video-x-generic", action: "moviePlayer" },
                             { label: i18n("Series player"), icon: "video-x-generic", action: "seriesPlayer" },
+                            { label: i18n("YouTube player"), icon: "video-x-generic", action: "youtubePlayer" },
+                            { label: i18n("xLab YT server"), icon: "network-server", action: "xlabyt" },
                             { label: i18n("Weather"),       icon: "weather-few-clouds",             action: "weather" },
                             { label: i18n("Wi-Fi"),         icon: "network-wireless",               action: "kcm_mediacenter_wifi" },
                             { label: i18n("Bluetooth"),     icon: "preferences-system-bluetooth",   action: "kcm_mediacenter_bluetooth" },
@@ -1513,6 +1561,14 @@ FocusScope {
         id: weatherDialog
         parent: root
         weather: weatherChip
+    }
+
+    GtvYouTubeDialog {
+        id: youtubeDialog
+        parent: root
+        server: root.xlabytServer
+        operation: (action, value, callback) => root.runXlabyt(action, value, callback)
+        onServerSaved: value => { root.xlabytServer = value; }
     }
 
     // ---- Actions popup ------------------------------------------------------------

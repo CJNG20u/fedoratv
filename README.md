@@ -154,6 +154,10 @@ Run the feed and launcher logic tests with `python3 -m unittest discover -s test
 
 Choose **Movie player** and **Series player** under Settings, or leave either on **Automatic** to use the first installed player. A title's menu still offers the other detected players. xFlowLab uses the system URI handler. Stremio and Nuvio use their desktop launchers when those launchers accept URIs. Unsupported links fall back to opening the application.
 
+### YouTube playback
+
+In Settings, choose **Automatic**, **FreeTube**, **xLab YT**, or **Default Browser** under **YouTube player**. Automatic tries the installed desktop video adapters first, then a configured xLab YT, then your browser. Configure a server such as `http://192.168.1.100:5000/?tv=1` under **xLab YT server**. Use **Test Connection** before saving. Videos open in TV mode, with a browser app window when the default browser supports it.
+
 ### xFlowLab launch verification
 
 For linked titles, Fedora TV sends the selected URI through the system handler. It uses Plasma's task model to request activation of the matching window and clears the homescreen loading indicator when that window is active and unminimized. Home, Back, dispatch failure, or an eight-second timeout also clear the indicator and restore navigation. A valid link that fails to dispatch leaves the user on Fedora TV so they can retry the same title.

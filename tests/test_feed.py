@@ -44,3 +44,35 @@ class TitleFeedTest(unittest.TestCase):
     def test_ignores_invalid_ids(self):
         item = self.title_item({"id": "local:42", "imdbId": "tt1/2", "tmdb_id": -1}, "Addon", False)
         self.assertEqual((item["type"], item["imdbId"], item["tmdbId"], item["deeplink"]), ("", "", "", ""))
+
+
+class XlabytTest(unittest.TestCase):
+    def setUp(self):
+        self.feed = runpy.run_path(str(FEED))
+
+    def test_watch_route_keeps_tv_mode_and_canonical_video(self):
+        watch = self.feed["xlabyt_watch_url"]
+        self.assertEqual(watch("http://192.168.1.100:5000/?tv=1", "dQw4w9WgXcQ"),
+                         "http://192.168.1.100:5000/watch?url=https%3A%2F%2Fwww.youtube.com"
+                         "%2Fwatch%3Fv%3DdQw4w9WgXcQ&tv=1")
+        with self.assertRaises(ValueError):
+            watch("https://localhost", "id&tv=0")
+
+    def test_invalid_server_addresses(self):
+        parse = self.feed["xlabyt_base"]
+        for address in ("file:///tmp/test", "http://user:pass@localhost", "http://localhost:65536",
+                        "http://localhost:0", "http://localhost/#watch", "https://[::1]bad",
+                        "http://localhost?token=value", "https://localhost\\@example.org"):
+            with self.subTest(address=address), self.assertRaises(ValueError):
+                parse(address)
+        self.assertEqual(parse("https://[::1]:5000/?tv=1"), "https://[::1]:5000")
+
+    def test_browser_app_mode_uses_argument_vector(self):
+        open_video = self.feed["open_xlabyt"]
+        with patch.dict(open_video.__globals__, {"xlabyt_setting": lambda key: "http://localhost:5000"}), \
+             patch("subprocess.check_output", return_value="chromium.desktop\n"), \
+             patch("subprocess.Popen") as launch:
+            open_video("dQw4w9WgXcQ")
+        self.assertEqual(launch.call_args.args[0],
+                         ["chromium", "--app=http://localhost:5000/watch?url=https%3A%2F%2Fwww.youtube.com"
+                          "%2Fwatch%3Fv%3DdQw4w9WgXcQ&tv=1"])

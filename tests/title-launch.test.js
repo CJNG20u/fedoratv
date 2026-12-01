@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 const ui = path.join(__dirname, "../plasma/plasmoids/org.kde.bigscreen.homescreen/contents/ui");
 const catalog = fs.readFileSync(path.join(ui, "gtv/catalog.js"), "utf8").replace(/^\.pragma library$/m, "");
-const Catalog = vm.runInNewContext(catalog + "\n({ titleLink, normaliseId, preferredPlayer })");
+const Catalog = vm.runInNewContext(catalog + "\n({ titleLink, normaliseId, preferredPlayer, youtubeLink })");
 const xflowlab = { key: "xflowlab", storageId: "io.github.cjng20u.xflowlab.desktop" };
 
 test("xFlowLab selects IMDb first and supports TMDB for both media types", () => {
@@ -196,4 +196,10 @@ test("desktop adapters use verified title formats and fall back when unavailable
     assert.equal(Catalog.preferredPlayer([xflowlab, stremio], "stremio"), stremio);
     assert.equal(Catalog.preferredPlayer([xflowlab, stremio], "nuvio"), xflowlab);
     assert.equal(Catalog.preferredPlayer([], "automatic"), null);
+});
+
+test("YouTube adapters receive only canonical watch URLs", () => {
+    assert.equal(Catalog.youtubeLink({ id: "dQw4w9WgXcQ", url: "https://wrong.example" }),
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+    assert.equal(Catalog.youtubeLink({ id: "bad&tv=0" }), "");
 });

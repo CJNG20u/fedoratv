@@ -32,6 +32,7 @@
     </entry>
     <entry name="moviePlayer" type="String"><default>automatic</default></entry>
     <entry name="seriesPlayer" type="String"><default>automatic</default></entry>
+    <entry name="youtubePlayer" type="String"><default>automatic</default></entry>
     <!-- "Your apps" edits: app ids added by hand, and keys of auto-detected apps removed -->
     <entry name="pinnedApps" type="String">
         <default>[]</default>

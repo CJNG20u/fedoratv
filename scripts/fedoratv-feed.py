@@ -27,6 +27,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -84,6 +85,101 @@ def get(url, timeout=20):
 
 def get_json(url, timeout=20):
     return json.loads(get(url, timeout))
+
+
+# ---------------------------------------------------------------- xLab YT
+def xlabyt_base(value):
+    value = value.strip()
+    if len(value) > 2048 or re.search(r"[\s\\\x00-\x1f\x7f]", value):
+        raise ValueError("Invalid xLab YT URL")
+    url = urllib.parse.urlsplit(value)
+    if (url.scheme not in ("http", "https") or not url.hostname
+            or url.username is not None or url.fragment or url.port == 0
+            or not re.fullmatch(r"(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(?::[0-9]+)?", url.netloc)
+            or not re.fullmatch(r"(?:tv=[01])?", url.query)):
+        raise ValueError("Invalid xLab YT URL")
+    return url._replace(path=url.path.rstrip("/"), query="").geturl()
+
+
+def xlabyt_setting(key, default=""):
+    try:
+        return subprocess.check_output(
+            ["kreadconfig6", "--file", "fedoratvrc", "--group", "YouTube", "--key", key, "--default", default],
+            text=True, timeout=3).rstrip("\n")
+    except (OSError, subprocess.SubprocessError):
+        return default
+
+
+def write_xlabyt_setting(key, value):
+    subprocess.run(["kwriteconfig6", "--file", "fedoratvrc", "--group", "YouTube",
+                    "--key", key, "--", value], check=True, timeout=3)
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def xlabyt_browse(base, kind, timeout):
+    opener = urllib.request.build_opener(NoRedirect())
+    request = urllib.request.Request(xlabyt_base(base) + "/api/browse?" + urllib.parse.urlencode({"kind": kind}),
+                                     headers={"User-Agent": UA, "Accept": "application/json"})
+    with opener.open(request, timeout=timeout) as response:
+        data = json.loads(response.read(1024 * 1024))
+    if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+        raise ValueError("Unexpected xLab YT response")
+    return data
+
+
+def xlabyt_watch_url(base, video_id):
+    if not YT_ID.fullmatch(video_id):
+        raise ValueError("Invalid YouTube video ID")
+    youtube = "https://www.youtube.com/watch?v=" + video_id
+    return xlabyt_base(base) + "/watch?" + urllib.parse.urlencode({"url": youtube, "tv": "1"})
+
+
+def open_xlabyt(video_id):
+    url = xlabyt_watch_url(xlabyt_setting("server"), video_id)
+    try:
+        desktop = subprocess.check_output(["xdg-settings", "get", "default-web-browser"],
+                                          text=True, timeout=3).strip()
+    except (OSError, subprocess.SubprocessError):
+        desktop = ""
+    browser = {
+        "chromium.desktop": "chromium",
+        "chromium-browser.desktop": "chromium-browser",
+        "google-chrome.desktop": "google-chrome",
+        "brave-browser.desktop": "brave-browser",
+        "microsoft-edge.desktop": "microsoft-edge",
+        "vivaldi-stable.desktop": "vivaldi-stable",
+    }.get(desktop)
+    if browser:
+        try:
+            subprocess.Popen([browser, "--app=" + url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return
+        except OSError:
+            pass
+    subprocess.run(["gio", "open", url], check=True, timeout=5)
+
+
+def xlabyt_command(args):
+    try:
+        action = args[0]
+        if action == "read":
+            print(xlabyt_setting("server"))
+        elif action == "save":
+            value = xlabyt_base(args[1]) if args[1] else ""
+            write_xlabyt_setting("server", value)
+            print(value)
+        elif action == "test":
+            xlabyt_browse(args[1], "search", timeout=5)
+        elif action == "open":
+            open_xlabyt(args[1])
+        else:
+            return 1
+    except (IndexError, ValueError, OSError, subprocess.SubprocessError):
+        return 1
+    return 0
 
 
 # ---------------------------------------------------------------- images
@@ -503,4 +599,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(xlabyt_command(sys.argv[2:]) if len(sys.argv) > 2 and sys.argv[1] == "--xlabyt" else main())

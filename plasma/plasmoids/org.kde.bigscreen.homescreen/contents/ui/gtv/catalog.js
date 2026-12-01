@@ -96,6 +96,14 @@ function preferredPlayer(apps, key) {
     return apps.find(app => app.key === key) || apps[0] || null;
 }
 
+// Desktop adapters receive the canonical YouTube watch URL as a URI argument.
+var videoDesktopAdapters = ["freetube", "youtube"];
+
+function youtubeLink(item) {
+    return typeof item.id === "string" && /^[A-Za-z0-9_-]{11}$/.test(item.id)
+        ? "https://www.youtube.com/watch?v=" + item.id : "";
+}
+
 // Never shown on Home even if a token matches (e.g. a browser named "...YouTube...").
 // Compared against the dot-separated segments of the storage id.
 var browsers = [
