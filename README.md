@@ -303,6 +303,7 @@ The automated tests simulate task and dispatch events and check the URIs for 50 
 ## Privacy
 
 - **Network requests** — fedoratv contacts Stremio's Cinemeta, metahub.space (artwork), Piped/Invidious instances, i.ytimg.com and YouTube RSS, Open-Meteo (weather, plus your city name for geocoding), and any add-ons you already installed in Stremio, Nuvio or xFlowLab. Optional personalized YouTube recommendations contact YouTube directly using locally stored session cookies. Optional Music connects to your configured Subsonic server. Store metadata and operations use your configured Flatpak remotes.
+- **Search and updates** send search terms to Cinemeta and YouTube and check the official GitHub repository for updates. Local app and game searches stay on the device.
 - **YouTube cookies** are sensitive session credentials. Keep exports private, avoid sharing or committing them, and clear saved credentials in YouTube recommendations when no longer needed.
 - **Add-on URLs** can contain account tokens. They are read locally and never written to the cache or logs.
 
@@ -311,7 +312,7 @@ The automated tests simulate task and dispatch events and check the URIs for 50 
 - [xStreamLab](https://github.com/CJNG20u/xlab-tv) — live TV and IPTV player for the same HTPC
 - [xlab-remote](https://github.com/CJNG20u/xlab-remote) — control the HTPC from your phone
 
-### Hardware verification
+## Hardware verification
 
 On Plasma Bigscreen, compare Home before and after enabling the default layout.
 Move across Top Picks with the D-pad and mouse, then press OK during a rapid move
@@ -320,7 +321,6 @@ YouTube result with VacuumTube selected, and use Back to verify focus restoratio
 Hide a tab, re-order a row, and restart Plasma to verify persistence. Test an update
 and rollback on a spare installation. With a compatible xFlowLab build, repeat
 with a partially played movie and episode and exercise all three card actions.
-
 
 ## License
 

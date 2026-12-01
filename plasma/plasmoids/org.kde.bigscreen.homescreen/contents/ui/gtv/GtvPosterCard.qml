@@ -13,11 +13,8 @@ import QtQuick.Controls as QQC2
 import Qt5Compat.GraphicalEffects as GE
 import org.kde.kirigami as Kirigami
 
-Item {
+GtvAppTile {
     id: card
-
-    signal activated()
-    signal menuRequested()
 
     property string subtitle
     property real progress: -1
@@ -37,28 +34,6 @@ Item {
     height: padTop + cardHeight + labelArea
     z: focused ? 10 : 0
     activeFocusOnTab: true
-
-    Keys.onPressed: (event) => {
-        if (event.isAutoRepeat) {
-            return;
-        }
-        switch (event.key) {
-        case Qt.Key_Return:
-        case Qt.Key_Enter:
-        case Qt.Key_Select:
-        case Qt.Key_Space:
-            event.accepted = true;
-            card.activated();
-            break;
-        case Qt.Key_Menu:
-        case Qt.Key_Context1:
-            event.accepted = true;
-            card.menuRequested();
-            break;
-        default:
-            event.accepted = false;
-        }
-    }
 
     Item {
         id: tile
@@ -196,14 +171,4 @@ Item {
 
     HoverHandler { id: pointer }
 
-    TapHandler {
-        onTapped: {
-            card.forceActiveFocus();
-            card.activated();
-        }
-        onLongPressed: {
-            card.forceActiveFocus();
-            card.menuRequested();
-        }
-    }
 }

@@ -10,6 +10,7 @@ Item {
     property var requests: []
     property var canceled: []
     property string launched: ""
+    property string contextTitle: ""
     property var choices: []
     function i18n(message) { return message; }
 
@@ -38,6 +39,8 @@ Item {
             required property var modelData
             required property int index
             title: modelData.title
+            menuOnHold: title === "Three"
+            onMenuRequested: scene.contextTitle = title
             onActivated: scene.launched = title
             onHoveredChanged: {
                 if (hovered) {
@@ -97,6 +100,7 @@ Item {
             picks.hoverIndex = -1;
             hero.forceActiveFocus();
             scene.launched = "";
+            scene.contextTitle = "";
             scene.choices = [];
             scene.requests = [];
             scene.canceled = [];
@@ -115,6 +119,15 @@ Item {
             verify(picks.activeFocus);
             hero.forceActiveFocus();
             compare(hero.current.title, "Carousel");
+        }
+
+        function test_longOkOpensContextWithoutPlaying() {
+            picks.currentIndex = 2;
+            picks.forceActiveFocus();
+            keyPress(Qt.Key_Return);
+            tryCompare(scene, "contextTitle", "Three");
+            keyRelease(Qt.Key_Return);
+            compare(scene.launched, "");
         }
 
         function test_hoverAndStaleArtwork() {

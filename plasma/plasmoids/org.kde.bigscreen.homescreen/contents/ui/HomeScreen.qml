@@ -770,7 +770,8 @@ FocusScope {
         { id: "picks", title: i18n("Top picks for you"), items: topPicks },
         { id: "continue", title: i18n("Continue Watching"), items: continueItems },
         { id: "apps", title: i18n("Your apps"), kind: "apps", items: yourApps }
-    ].concat(feedRows)
+    ].concat(feedRows.some(row => row.id === "youtube") ? feedRows
+        : [{ id: "youtube", title: i18n("YouTube"), kind: "video", items: [] }].concat(feedRows))
     readonly property var configuredRows: Home.ordered(homeRows, homeSettings.order)
     readonly property var visibleHomeRows: configuredRows.filter(row => !hiddenHome(row.id) && row.items.length
         && (row.id !== "apps" || Plasmoid.configuration.showApplications)
@@ -1200,6 +1201,7 @@ FocusScope {
             badgeIcon: modelData.kind === "continue" ? root.xflowlab?.icon : (root.titlePlayer(modelData)?.icon ?? "")
             subtitle: modelData.kind === "continue" ? root.playbackDetails(modelData) : (modelData.resultDetail || "")
             progress: modelData.kind === "continue" ? modelData.progress : -1
+            menuOnHold: modelData.kind === "continue"
             onActivated: {
                 if (modelData.kind === "continue") {
                     root.launchTitle(root.xflowlab, modelData.resume);
