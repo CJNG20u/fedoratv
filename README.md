@@ -23,7 +23,8 @@ fedoratv replaces the KDE Plasma Bigscreen homescreen on Fedora with a Google TV
 ## Features
 
 - **Google TV layout** — An edge-to-edge hero across the top of the screen with real backdrops, title logos and gradient scrims. A pill navigation bar (Search · Home · Live · Apps · Watchlist), a "Top picks for you" poster row, a circular "Your apps" row and 10-foot focus rings.
-- **Live feeds, zero setup** — Top movies and series from Stremio's Cinemeta for the hero and Top picks; a title opens straight to its page in Stremio. Your installed Stremio / Nuvio / xFlowLab add-on catalogs become rows. **Trending on YouTube** comes from public Piped/Invidious APIs with an RSS fallback and opens in FreeTube.
+- **Live feeds, zero setup** — Top movies and series from Stremio's Cinemeta for the hero and Top picks. Your installed Stremio / Nuvio / xFlowLab add-on catalogs become rows. **Trending on YouTube** comes from public Piped/Invidious APIs with an RSS fallback and opens in FreeTube.
+- **Open a recommended title directly** — The hero, Top picks, and add-on title rows open in the first installed app in the media catalog's player order. Use Menu on a title to choose a different installed player. xFlowLab opens the movie or series through its registered `xflowlab://` handler, using the IMDb ID when available and the TMDB ID otherwise. If the title has no usable link or the system cannot open it, Fedora TV launches xFlowLab normally. Stremio supports [title detail links](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/api/responses/meta.links.md). Your apps opens applications normally.
 - **Automatic media-app detection** — Scans regular apps, Flatpaks (user and system) and whitelisted AppImages. Any app whose launcher says it's for video, audio, TV or music lands on Home; editors, recorders, mixers, settings and web browsers stay in the Apps tab. Favourites like Stremio, Nuvio, xStreamLab and Kodi always come first.
 - **Your apps, your way** — Press **Menu** on any app (Home, Live or the Apps tab) to **Add to Your apps** or **Remove from Your apps**. Your choices survive updates.
 - **Watchlist** — Press **Menu** on any title to save it, then find it under the **+** tab.
@@ -146,6 +147,8 @@ rm -rf ~/.local/share/plasma/plasmoids/org.kde.bigscreen.homescreen && systemctl
 | `config/` | `fedoratvrc` template, input-handler template, udev remote template, systemd user units |
 
 Settings live in KConfig (`~/.config/fedoratvrc` and the plasmoid config); feeds are cached in `~/.cache/fedoratv/`.
+
+Run the feed and launch tests with `python3 -m unittest discover -s tests` and `node --test tests/*.test.js`. On a Plasma Bigscreen development system, also run `scripts/validate.sh plasma/plasmoids/org.kde.bigscreen.homescreen`.
 
 ## Privacy
 

@@ -217,7 +217,8 @@ def cinemeta_items():
     lists = {}
     for kind in ("movie", "series"):
         try:
-            lists[kind] = get_json(f"{CINEMETA}/catalog/{kind}/top.json").get("metas", [])
+            metas = get_json(f"{CINEMETA}/catalog/{kind}/top.json").get("metas", [])
+            lists[kind] = [dict(m, type=m.get("type") or kind) for m in metas]
             log(f"cinemeta {kind}: {len(lists[kind])}")
         except Exception as ex:
             print(f"fedoratv-feed: Cinemeta {kind} failed: {ex}", file=sys.stderr)
@@ -235,8 +236,22 @@ def cinemeta_items():
     return merged[:HERO_COUNT + PICKS_COUNT]
 
 
-def title_item(m, source, with_hero_art):
-    kind = m.get("type", "movie")
+def title_item(m, source, with_hero_art, catalog_type=""):
+    kind = m.get("type") or catalog_type
+    meta_id = str(m.get("id") or "")
+    external_ids = m.get("external_ids")
+    if not isinstance(external_ids, dict):
+        external_ids = {}
+    imdb_id = next((
+        str(value) for value in (m.get("imdb_id"), m.get("imdbId"), external_ids.get("imdb_id"), meta_id)
+        if re.fullmatch(r"tt[0-9]+", str(value))
+    ), "")
+    tmdb_ref = re.fullmatch(r"tmdb[:/](?:[a-z]+[:/])?([1-9][0-9]*)", meta_id)
+    tmdb_id = next((
+        str(value) for value in (m.get("tmdb_id"), m.get("tmdbId"), external_ids.get("tmdb_id"),
+                                 tmdb_ref[1] if tmdb_ref else None)
+        if re.fullmatch(r"[1-9][0-9]*", str(value))
+    ), "")
     bg = fetch_image(m.get("background", ""), ".jpg", (1280, 720)) if m.get("background") else ""
     logo = fetch_image(m.get("logo", ""), ".png", None, "RGBA") if m.get("logo") else ""
     poster = "" if bg else fetch_image(m.get("poster", ""), ".jpg")
@@ -245,8 +260,10 @@ def title_item(m, source, with_hero_art):
         return None
     genres = m.get("genres") or []
     return {
-        "id": str(m.get("id", "")),
+        "id": meta_id,
         "type": kind,
+        "imdbId": imdb_id,
+        "tmdbId": tmdb_id,
         "title": m.get("name", ""),
         "year": str(m.get("releaseInfo") or m.get("year") or ""),
         "category": ("Movie" if kind == "movie" else "Series" if kind == "series" else kind.title())
@@ -258,7 +275,8 @@ def title_item(m, source, with_hero_art):
         "logo": logo if with_hero_art else "",
         "card": card,
         # Opens the title page inside Stremio (only used when Stremio is installed)
-        "deeplink": f"stremio:///detail/{urllib.parse.quote(kind)}/{urllib.parse.quote(str(m.get('id', '')))}",
+        "deeplink": (f"stremio:///detail/{urllib.parse.quote(kind, safe='')}/{urllib.parse.quote(meta_id, safe='')}"
+                     if kind and meta_id else ""),
     }
 
 
@@ -327,7 +345,7 @@ def addon_rows():
             if len(metas) < 3:
                 continue
             with cf.ThreadPoolExecutor(6) as ex:
-                items = [i for i in ex.map(lambda m: title_item(m, man.get("name", "Stremio"), False), metas) if i]
+                items = [i for i in ex.map(lambda m: title_item(m, man.get("name", "Stremio"), False, ctype), metas) if i]
             title = f"{man.get('name', 'Addon')} · {cat.get('name') or cid}".strip(" ·")
             rows.append({"id": "addon-" + hashlib.sha1((murl + cid).encode()).hexdigest()[:10],
                          "title": title, "kind": "title", "items": items})

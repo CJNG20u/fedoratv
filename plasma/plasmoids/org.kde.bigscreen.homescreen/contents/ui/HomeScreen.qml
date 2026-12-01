@@ -503,6 +503,8 @@ FocusScope {
             kind: "title",
             id: i.id,
             type: i.type,
+            imdbId: i.imdbId || "",
+            tmdbId: i.tmdbId || "",
             title: i.title,
             tag: [i.provider, i.category, i.year].filter(Boolean).join("  ·  "),
             synopsis: (i.label || "Trending") + "  |  " + (i.overview || ""),
@@ -561,14 +563,29 @@ FocusScope {
             playTitle(item, returnTo);
         }
     }
-    // A title opens in the first installed streaming app; Stremio goes straight
-    // to the title's page. Never a browser: with no app, show the actions menu.
+    // A title opens in the first installed streaming app.
     function playTitle(item, returnTo) {
         const p = defaultPlayer;
         if (!p) {
             openActions(item, returnTo);
         } else {
-            openApp(p, p.key === "stremio" && p.path && item.deeplink ? item.deeplink : "");
+            openTitle(p, item);
+        }
+    }
+    function openTitle(app, item) {
+        const url = Catalog.titleLink(app, item);
+        if (app.key === "xflowlab" && url) {
+            run("gio open " + q(url), code => {
+                if (code !== 0) {
+                    root.openApp(app);
+                    return;
+                }
+                Bigscreen.NavigationSoundEffects.playClickedSound();
+                Bigscreen.NavigationRumble.playConfirmRumble();
+                Plasmoid.showAppLaunchScreen(app.name, app.icon);
+            });
+        } else {
+            openApp(app, url);
         }
     }
     // A YouTube video plays in FreeTube (or a YouTube app); otherwise the menu explains
@@ -597,7 +614,8 @@ FocusScope {
         if (inWatchlist(item)) {
             w = w.filter(x => x.id !== item.id);
         } else {
-            w.unshift({ kind: "title", id: item.id, type: item.type, title: item.title, tag: item.tag,
+            w.unshift({ kind: "title", id: item.id, type: item.type, imdbId: item.imdbId, tmdbId: item.tmdbId,
+                        title: item.title, tag: item.tag,
                         synopsis: item.synopsis, card: item.card, deeplink: item.deeplink });
         }
         Plasmoid.configuration.watchlist = JSON.stringify(w.slice(0, 50));
@@ -622,9 +640,9 @@ FocusScope {
             }
         } else {
             for (const p of playerApps) {
-                const deep = p.key === "stremio" && p.path && item.deeplink;
+                const deep = Catalog.titleLink(p, item);
                 acts.push({ text: deep ? i18n("Open in %1", p.name) : i18n("Launch %1", p.name), icon: p.icon,
-                            run: () => root.openApp(p, deep ? item.deeplink : "") });
+                            run: () => root.openTitle(p, item) });
             }
             if (playerApps.length === 0) {
                 acts.push({ text: i18n("Install Stremio, Nuvio, xFlowLab, Kodi… to watch"),

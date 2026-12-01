@@ -47,6 +47,27 @@ var curated = [
 // installed app from this list. No browser fallback.
 var players = ["xflowlab", "xcinema", "stremio", "nuvio", "plex", "jellyfin", "kodi", "youtube"];
 
+function titleLink(app, item) {
+    if (app.key === "stremio" && app.path && /^stremio:\/\/\/detail\//.test(item.deeplink || "")) {
+        return item.deeplink;
+    }
+    if (app.key !== "xflowlab") {
+        return "";
+    }
+    const type = item.type === "tv" ? "series" : item.type;
+    if (type !== "movie" && type !== "series") {
+        return "";
+    }
+    const base = "xflowlab://" + type + "/";
+    const imdb = [item.imdbId, item.id].find(id => typeof id === "string" && /^tt[0-9]+$/.test(id));
+    if (imdb) {
+        return base + imdb;
+    }
+    const tmdb = item.tmdbId;
+    return (typeof tmdb === "string" || Number.isSafeInteger(tmdb)) && /^[1-9][0-9]*$/.test(tmdb)
+        ? base + "tmdb/" + tmdb : "";
+}
+
 // Never shown on Home even if a token matches (e.g. a browser named "...YouTube...").
 // Compared against the dot-separated segments of the storage id.
 var browsers = [
