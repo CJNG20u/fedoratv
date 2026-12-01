@@ -316,9 +316,10 @@ Item {
         }
     }
 
-    TapHandler {
-        onTapped: {
-            weather.forceActiveFocus();
+    MouseArea {
+        anchors.fill: parent
+        onClicked: {
+            weather.forceActiveFocus(Qt.MouseFocusReason);
             weather.activated();
         }
     }

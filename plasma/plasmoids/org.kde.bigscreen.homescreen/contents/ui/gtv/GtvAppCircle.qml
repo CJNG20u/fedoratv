@@ -10,11 +10,10 @@ import QtQuick.Controls as QQC2
 import Qt5Compat.GraphicalEffects as GE
 import org.kde.kirigami as Kirigami
 
-Item {
+GtvAppTile {
     id: tile
 
-    signal activated()
-    signal menuRequested()     // Menu key / long press
+    menuOnHold: true
 
     property string text
     property var iconSource
@@ -30,28 +29,6 @@ Item {
     height: padTop + diameter + labelArea
     z: focused ? 10 : 0
     activeFocusOnTab: true
-
-    Keys.onPressed: (event) => {
-        if (event.isAutoRepeat) {
-            return;
-        }
-        switch (event.key) {
-        case Qt.Key_Return:
-        case Qt.Key_Enter:
-        case Qt.Key_Select:
-        case Qt.Key_Space:
-            event.accepted = true;
-            tile.activated();
-            break;
-        case Qt.Key_Menu:
-        case Qt.Key_Context1:
-            event.accepted = true;
-            tile.menuRequested();
-            break;
-        default:
-            event.accepted = false;
-        }
-    }
 
     Kirigami.ImageColors {
         id: iconColors
@@ -138,16 +115,5 @@ Item {
         maximumLineCount: 1
         opacity: tile.focused ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: 150 } }
-    }
-
-    TapHandler {
-        onTapped: {
-            tile.forceActiveFocus();
-            tile.activated();
-        }
-        onLongPressed: {
-            tile.forceActiveFocus();
-            tile.menuRequested();
-        }
     }
 }

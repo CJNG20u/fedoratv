@@ -96,7 +96,7 @@ Your settings, weather city, Watchlist and "Your apps" choices are kept. Accept 
 | Volume / Mute | `KEY_VOLUMEUP/DOWN`, `KEY_MUTE` | Plasma volume |
 | Play / Pause / Next / Prev | `KEY_PLAYPAUSE`… | Controls the playing app (MPRIS) |
 
-Long-press works like Menu on touchscreens and with a mouse. For HDMI-CEC and gamepads, see `~/.config/plasma-bigscreen-inputhandlerrc` — the installer creates a commented template if you don't have one.
+To open an app's menu in Your Apps or the Apps drawer, hold OK for about half a second. A short press launches the app on release. Long-press also works with a mouse or touchscreen. For HDMI-CEC and gamepads, see `~/.config/plasma-bigscreen-inputhandlerrc`.
 
 <details>
 <summary>A button does nothing?</summary>
@@ -148,7 +148,7 @@ rm -rf ~/.local/share/plasma/plasmoids/org.kde.bigscreen.homescreen && systemctl
 
 Settings live in KConfig (`~/.config/fedoratvrc` and the plasmoid config); feeds are cached in `~/.cache/fedoratv/`.
 
-Run the feed and launch tests with `python3 -m unittest discover -s tests` and `node --test tests/*.test.js`. On a Plasma Bigscreen development system, also run `scripts/validate.sh plasma/plasmoids/org.kde.bigscreen.homescreen`.
+Run the feed and launcher logic tests with `python3 -m unittest discover -s tests` and `node --test tests/*.test.js`. Run the Qt input tests with `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -input tests/qml` with Qt Quick Test and Kirigami installed. On a Plasma Bigscreen development system, also run `scripts/validate.sh plasma/plasmoids/org.kde.bigscreen.homescreen`.
 
 ### xFlowLab launch verification
 

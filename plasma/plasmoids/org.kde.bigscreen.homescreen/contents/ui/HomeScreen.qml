@@ -844,6 +844,7 @@ FocusScope {
             cardWidth: root.cardW
             cardHeight: root.cardH
             glass: true
+            menuOnHold: true
             text: modelData.name
             subtitle: modelData.tagline
             iconSource: modelData.icon
@@ -860,6 +861,7 @@ FocusScope {
             diameter: root.circleD
             text: modelData.name
             iconSource: modelData.icon
+            onPointerSelected: yourAppsRow.currentIndex = index
             onActivated: root.openApp(modelData)
             onMenuRequested: root.openAppActions(modelData, circleTile)
         }
@@ -1109,9 +1111,11 @@ FocusScope {
                     required property int index
                     cardWidth: appsGrid.tileW
                     cardHeight: appsGrid.tileW * 0.5625
+                    menuOnHold: true
                     text: model.ApplicationNameRole ?? ""
                     subtitle: model.ApplicationCommentRole ?? ""
                     iconSource: model.ApplicationIconRole ?? ""
+                    onPointerSelected: appsGrid.currentIndex = index
                     onActivated: root.launchApp(model.ApplicationStorageIdRole, text, iconSource)
                     onMenuRequested: root.openAppActions(root.appFromModel(gridTile.model), gridTile)
                 }
@@ -1303,6 +1307,12 @@ FocusScope {
         height: root.barH
         z: 5
 
+        // Own presses in the gaps too, before they can reach the hero below.
+        MouseArea {
+            anchors.fill: parent
+            z: -1
+        }
+
         Row {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 16 * root.u
@@ -1357,7 +1367,7 @@ FocusScope {
                         KeyNavigation.right: tabLive
                         Keys.onDownPressed: root.focusPage()
                         onActiveFocusChanged: if (activeFocus) root.currentPage = 0
-                        onActivated: root.focusPage()
+                        onActivated: root.openPage(0)
                     }
                     GtvTab {
                         id: tabLive
@@ -1367,7 +1377,7 @@ FocusScope {
                         KeyNavigation.right: tabApps
                         Keys.onDownPressed: root.focusPage()
                         onActiveFocusChanged: if (activeFocus) root.currentPage = 1
-                        onActivated: root.focusPage()
+                        onActivated: root.openPage(1)
                     }
                     GtvTab {
                         id: tabApps
@@ -1377,7 +1387,7 @@ FocusScope {
                         KeyNavigation.right: tabWatchlist
                         Keys.onDownPressed: root.focusPage()
                         onActiveFocusChanged: if (activeFocus) root.currentPage = 2
-                        onActivated: root.focusPage()
+                        onActivated: root.openPage(2)
                     }
                 }
             }
@@ -1494,10 +1504,11 @@ FocusScope {
             actionList.currentIndex = 0;
             actionList.forceActiveFocus();
         }
-        // The tile is gone after "Remove from Your apps": land on the row instead
         onClosed: {
-            if (returnTo) {
-                returnTo.forceActiveFocus();
+            const target = returnTo;
+            returnTo = null;
+            if (target && target.visible && target.enabled) {
+                target.forceActiveFocus();
             } else if (root.currentPage === 0 && yourAppsRow.visible) {
                 yourAppsRow.forceActiveFocus();
             } else {

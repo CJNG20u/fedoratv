@@ -97,9 +97,10 @@ Item {
         }
     }
 
-    TapHandler {
-        onTapped: {
-            tab.forceActiveFocus();
+    MouseArea {
+        anchors.fill: parent
+        onClicked: {
+            tab.forceActiveFocus(Qt.MouseFocusReason);
             tab.activated();
         }
     }
