@@ -37,6 +37,7 @@ import org.kde.bigscreen as Bigscreen
 import org.kde.private.biglauncher 1.0
 
 import "gtv"
+import "gtv/home.js" as Home
 import "gtv/catalog.js" as Catalog
 import "gtv/games.js" as Games
 
@@ -82,7 +83,7 @@ FocusScope {
             name: "focused"
             when: root.Window.activeFocusItem !== null
             PropertyChanges { root.opacity: 1; root.zoomScale: 1 }
-            StateChangeScript { script: root.restoreFocus() }
+            StateChangeScript { script: { root.restoreFocus(); root.loadHistory(); } }
         },
         State {
             name: "unfocused"
@@ -108,6 +109,9 @@ FocusScope {
         function onActiveFocusItemChanged() {
             const item = root.Window.activeFocusItem;
             if (item && root.activeFocus && !titleLaunchOverlay.activeFocus) {
+                if (item === tabSearch) {
+                    tabSearch.previousFocus = root.lastFocus;
+                }
                 root.lastFocus = item;
             }
         }
@@ -116,10 +120,13 @@ FocusScope {
     // ---- Back key: content -> nav bar -> Home tab -> home overlay ----------
     Bigscreen.BackHandler.enabled: !titleLaunchOverlay.visible && !tabHome.activeFocus
         && !actionsPopup.opened && !weatherDialog.opened && !youtubeDialog.opened && !gameSearch.keyboardOpen
+        && !searchPage.keyboardOpen && !customizeHome.opened && !systemUpdate.opened
         && !musicPage.dialogOpen && !storePage.dialogOpen
     Bigscreen.BackHandler.onActivated: {
         Bigscreen.NavigationRumble.playNavigationRumble();
-        if (root.tabBarHasFocus()) {
+        if (root.currentPage === 8) {
+            root.closeSearch();
+        } else if (root.tabBarHasFocus()) {
             root.currentPage = 0;
             tabHome.forceActiveFocus();
         } else {
@@ -141,7 +148,7 @@ FocusScope {
     }
 
     function tabForPage(page) {
-        return [tabHome, tabLive, tabApps, tabSettings, tabWatchlist, tabGames, tabMusic, tabStore][page];
+        return [tabHome, tabLive, tabApps, tabSettings, tabWatchlist, tabGames, tabMusic, tabStore, tabSearch][page];
     }
 
     function tabBarHasFocus() {
@@ -154,12 +161,33 @@ FocusScope {
     }
 
     function focusPage() {
-        const page = [homePage, livePage, appsPage, settingsPage, watchlistPage, gamesPage, musicPage, storePage][currentPage];
+        const page = [homePage, livePage, appsPage, settingsPage, watchlistPage, gamesPage, musicPage, storePage, searchPage][currentPage];
         if (page.focusFirst()) {
             Bigscreen.NavigationSoundEffects.playMovingSound();
             return true;
         }
         return false;
+    }
+
+    property int searchReturnPage: 0
+    property Item searchReturnFocus
+    function openSearch(returnTo) {
+        if (currentPage !== 8) {
+            searchReturnPage = currentPage;
+            searchReturnFocus = returnTo;
+            openPage(8);
+        }
+    }
+
+    function closeSearch() {
+        currentPage = searchReturnPage;
+        const item = searchReturnFocus;
+        searchReturnFocus = null;
+        if (item && item.visible) {
+            item.forceActiveFocus();
+        } else if (!focusPage()) {
+            tabForPage(currentPage).forceActiveFocus();
+        }
     }
 
     function openPage(page) {
@@ -268,6 +296,13 @@ FocusScope {
         const src = cmd + " # fedoratv " + (++shellNonce);   // unique source per call
         shellPending[src] = cb || null;
         shell.connectSource(src);
+        return src;
+    }
+    function cancelCommand(source) {
+        if (source in shellPending) {
+            delete shellPending[source];
+            shell.disconnectSource(source);
+        }
     }
     // POSIX single-quoting: values can never be interpreted by the shell
     function q(value) {
@@ -661,6 +696,7 @@ FocusScope {
     Component.onCompleted: {
         // Ask for fresh feeds now; the cached copy shows meanwhile
         refreshFeed();
+        loadHistory();
         youtubeSettings("status");
     }
     Timer {     // pick up the refresh started above
@@ -729,6 +765,101 @@ FocusScope {
             backdrop: ""
         }))
 
+    readonly property var homeSettings: Home.settings(Plasmoid.configuration.homeLayout)
+    readonly property var homeRows: [
+        { id: "picks", title: i18n("Top picks for you"), items: topPicks },
+        { id: "continue", title: i18n("Continue Watching"), items: continueItems },
+        { id: "apps", title: i18n("Your apps"), kind: "apps", items: yourApps }
+    ].concat(feedRows)
+    readonly property var configuredRows: Home.ordered(homeRows, homeSettings.order)
+    readonly property var visibleHomeRows: configuredRows.filter(row => !hiddenHome(row.id) && row.items.length
+        && (row.id !== "apps" || Plasmoid.configuration.showApplications)
+        && (row.id !== "youtube" || row.source !== "personalized" || youtubePersonalized))
+
+    function hiddenHome(id) {
+        return homeSettings.hidden.includes(id);
+    }
+
+    function toggleHome(id) {
+        const settings = Home.settings(Plasmoid.configuration.homeLayout);
+        settings.hidden = settings.hidden.includes(id) ? settings.hidden.filter(key => key !== id)
+            : settings.hidden.concat([id]);
+        Plasmoid.configuration.homeLayout = JSON.stringify(settings);
+    }
+
+    function moveHome(id, step) {
+        const settings = Home.settings(Plasmoid.configuration.homeLayout);
+        const order = configuredRows.map(row => row.id);
+        const index = order.indexOf(id);
+        if (index < 0 || index + step < 0 || index + step >= order.length) {
+            return;
+        }
+        order.splice(index, 1);
+        order.splice(index + step, 0, id);
+        settings.order = order.concat(settings.order.filter(key => !order.includes(key)));
+        Plasmoid.configuration.homeLayout = JSON.stringify(settings);
+    }
+
+    property var playbackHistory: []
+    property int historySequence: 0
+    property string lastHistoryText: ""
+    readonly property var xflowlab: appByKey("xflowlab")
+    readonly property var continueItems: {
+        if (!xflowlab) {
+            return [];
+        }
+        const removed = Home.settings(Plasmoid.configuration.removedPlayback).hidden;
+        return playbackHistory.filter(item => !removed.includes(JSON.stringify([item.id, item.updated])));
+    }
+
+    function loadHistory() {
+        const sequence = ++historySequence;
+        helper("history", [], (code, out) => {
+            if (sequence === root.historySequence && code === 0 && out !== root.lastHistoryText) {
+                root.playbackHistory = JSON.parse(out);
+                root.lastHistoryText = out;
+            }
+        });
+    }
+
+    Timer {
+        interval: 30000
+        repeat: true
+        running: root.activeFocus && root.currentPage === 0
+        onTriggered: root.loadHistory()
+    }
+
+    Timer {
+        id: historyRetry
+        interval: 1500
+        onTriggered: root.loadHistory()
+    }
+
+    function playbackDetails(item) {
+        return [item.episode, i18n("%1 min left", item.remaining)].filter(Boolean).join("  ·  ");
+    }
+
+    function playbackActions(item, returnTo) {
+        actionsPopup.item = item;
+        actionsPopup.returnTo = returnTo;
+        actionsPopup.actions = [
+            { text: i18n("Resume"), icon: "media-playback-start", run: () => root.launchTitle(root.xflowlab, item.resume) },
+            { text: i18n("Start Over"), icon: "media-seek-backward", run: () => root.launchTitle(root.xflowlab, item.restart) },
+            { text: i18n("Remove from Continue Watching"), icon: "list-remove", run: () => {
+                var removed = Home.settings(Plasmoid.configuration.removedPlayback).hidden;
+                removed = removed.filter(key => JSON.parse(key)[0] !== item.id);
+                removed.push(JSON.stringify([item.id, item.updated]));
+                Plasmoid.configuration.removedPlayback = JSON.stringify({ hidden: removed });
+            } }
+        ];
+        actionsPopup.open();
+    }
+
+    function helper(name, args, callback) {
+        return run('python3 "${XDG_DATA_HOME:-$HOME/.local/share}/fedoratv/scripts/fedoratv-' + name
+            + '.py" ' + args.map(q).join(" "), callback);
+    }
+
     function activate(item, returnTo) {
         if (item.kind === "app") {
             openApp(item.app);
@@ -761,7 +892,7 @@ FocusScope {
     property Item titleLaunchReturnFocus: null
 
     function launchTitle(app, url) {
-        if (pendingTitleLaunch) {
+        if (!app || pendingTitleLaunch) {
             return;
         }
         const launch = {
@@ -857,6 +988,8 @@ FocusScope {
         target: Shortcuts
         function onToggleHomeScreen() {
             root.finishTitleLaunch();
+            root.loadHistory();
+            historyRetry.restart();
         }
     }
 
@@ -1047,7 +1180,10 @@ FocusScope {
             diameter: root.circleD
             text: modelData.name
             iconSource: modelData.icon
-            onPointerSelected: yourAppsRow.currentIndex = index
+            onPointerSelected: {
+                const view = ListView.view;
+                if (view) view.currentIndex = index;
+            }
             onActivated: root.openApp(modelData)
             onMenuRequested: root.openAppActions(modelData, circleTile)
         }
@@ -1061,9 +1197,29 @@ FocusScope {
             cardWidth: root.posterW
             title: modelData.title
             artSource: modelData.card
-            badgeIcon: root.titlePlayer(modelData)?.icon ?? ""
-            onActivated: root.playTitle(modelData, poster)
-            onMenuRequested: root.openActions(modelData, poster)
+            badgeIcon: modelData.kind === "continue" ? root.xflowlab?.icon : (root.titlePlayer(modelData)?.icon ?? "")
+            subtitle: modelData.kind === "continue" ? root.playbackDetails(modelData) : (modelData.resultDetail || "")
+            progress: modelData.kind === "continue" ? modelData.progress : -1
+            onActivated: {
+                if (modelData.kind === "continue") {
+                    root.launchTitle(root.xflowlab, modelData.resume);
+                } else {
+                    root.playTitle(modelData, poster);
+                }
+            }
+            onMenuRequested: {
+                if (modelData.kind === "continue") {
+                    root.playbackActions(modelData, poster);
+                } else {
+                    root.openActions(modelData, poster);
+                }
+            }
+            onHoveredChanged: {
+                const row = homePage.sections.find(section => section.listView === poster.ListView.view);
+                if (row && row.previewEnabled) {
+                    row.hoverIndex = hovered ? index : (row.hoverIndex === index ? -1 : row.hoverIndex);
+                }
+            }
         }
     }
     Component {
@@ -1073,11 +1229,26 @@ FocusScope {
             required property var modelData
             required property int index
             cardWidth: root.posterW
-            title: modelData.title + (modelData.channel ? "  ·  " + modelData.channel : "")
+            title: modelData.title + (modelData.channel ? "  ·  " + modelData.channel : "") + (modelData.duration ? "  ·  " + modelData.duration : "")
             artSource: modelData.card
             badgeIcon: root.videoApp ? root.videoApp.icon : ""
             onActivated: root.playVideo(modelData, video)
             onMenuRequested: root.openActions(modelData, video)
+        }
+    }
+    Component {
+        id: searchAppCard
+        GtvCard {
+            id: searchTile
+            required property var modelData
+            required property int index
+            cardWidth: root.posterW
+            cardHeight: Math.round(root.posterW * 9 / 16)
+            text: modelData.name
+            subtitle: modelData.tagline || ""
+            iconSource: modelData.icon
+            onActivated: root.openApp(modelData)
+            onMenuRequested: root.openAppActions(modelData, searchTile)
         }
     }
     readonly property real posterRowHeight: Math.round(posterW * 9 / 16) * 1.04 + 64 * u
@@ -1097,9 +1268,44 @@ FocusScope {
         // ===== Home =====
         FocusScope {
             id: homePage
-            // hero, Top picks, Your apps, then the feed rows (YouTube, addon catalogs)
+            ListModel { id: homeRowOrder }
+
+            // Keep surviving row delegates and their focus when a row is inserted.
+            function reconcileRows() {
+                const keys = root.visibleHomeRows.map(row => row.id);
+                for (let i = homeRowOrder.count - 1; i >= 0; --i) {
+                    if (!keys.includes(homeRowOrder.get(i).rowKey)) {
+                        homeRowOrder.remove(i);
+                    }
+                }
+                for (let i = 0; i < keys.length; ++i) {
+                    let existing = i;
+                    while (existing < homeRowOrder.count && homeRowOrder.get(existing).rowKey !== keys[i]) {
+                        ++existing;
+                    }
+                    if (existing === homeRowOrder.count) {
+                        homeRowOrder.insert(i, { rowKey: keys[i] });
+                    } else if (existing !== i) {
+                        homeRowOrder.move(existing, i, 1);
+                    }
+                }
+            }
+
+            Component.onCompleted: reconcileRows()
+            Connections {
+                target: root
+                function onVisibleHomeRowsChanged() { homePage.reconcileRows(); }
+            }
+
+            readonly property var previewRow: {
+                if (root.currentPage !== 0 || root.hiddenHome("previews") || !root.activeFocus) {
+                    return null;
+                }
+                return sections.find(row => row.previewEnabled && row.hoverIndex >= 0)
+                    || sections.find(row => row.previewEnabled && row.activeFocus) || null;
+            }
             readonly property var sections: {
-                const s = [hero, picksRow, yourAppsRow];
+                const s = [hero];
                 for (let i = 0; i < feedRepeater.count; ++i) {
                     const r = feedRepeater.itemAt(i);
                     if (r) {
@@ -1129,60 +1335,39 @@ FocusScope {
                         Layout.preferredHeight: root.heroH
                         sideMargin: root.sideMargin
                         overlap: root.heroOverlap
-                        items: root.heroItems
+                        items: root.hiddenHome("hero") ? [] : root.heroItems
+                        previewItems: homePage.previewRow ? homePage.previewRow.model : []
+                        previewIndex: homePage.previewRow ? homePage.previewRow.previewIndex : -1
+                        previewDetails: item => item.kind === "continue" ? root.playbackDetails(item)
+                            + "  ·  " + i18n("%1% watched", Math.floor(item.progress * 100)) : ""
                         onLaunchRequested: (item) => root.activate(item, hero)
                         onMenuRequested: (item) => root.openActions(item, hero)
                         onNavigateUp: root.moveFocus(homePage.sections, hero, -1)
                         onNavigateDown: root.moveFocus(homePage.sections, hero, 1)
                         onGotFocus: root.ensureVisible(homeFlick, hero, 0)
                     }
-                    GtvRow {
-                        id: picksRow
-                        // Sits over the hero's faded bottom edge
-                        Layout.topMargin: hero.visible ? -root.heroOverlap : root.contentTop
-                        title: i18n("Top picks for you")
-                        sideMargin: root.sideMargin
-                        cardWidth: root.posterW
-                        cardHeight: Math.round(root.posterW * 9 / 16)
-                        itemSpacing: root.posterSpacing
-                        viewHeight: root.posterRowHeight
-                        model: root.topPicks
-                        delegate: posterCard
-                        onNavigateUp: root.moveFocus(homePage.sections, picksRow, -1)
-                        onNavigateDown: root.moveFocus(homePage.sections, picksRow, 1)
-                        onGotFocus: root.ensureVisible(homeFlick, picksRow, root.contentTop)
-                    }
-                    GtvRow {
-                        id: yourAppsRow
-                        title: i18n("Your apps")
-                        visible: Plasmoid.configuration.showApplications && count > 0
-                        sideMargin: root.sideMargin
-                        cardWidth: root.circleD * 1.12 + 8 * root.u
-                        cardHeight: root.circleD
-                        itemSpacing: 34 * root.u
-                        viewHeight: root.circleD * 1.06 + 8 * root.u + root.circleD + 44 * root.u + 6 * root.u
-                        model: root.yourApps
-                        delegate: circleCard
-                        onNavigateUp: root.moveFocus(homePage.sections, yourAppsRow, -1)
-                        onNavigateDown: root.moveFocus(homePage.sections, yourAppsRow, 1)
-                        onGotFocus: root.ensureVisible(homeFlick, yourAppsRow, root.contentTop)
-                    }
-                    // "Trending on YouTube" + personal catalogs from installed Stremio/Nuvio addons
                     Repeater {
                         id: feedRepeater
-                        model: root.feedRows.filter(row => row.id !== "youtube" || !row.source || row.source === "public"
-                            || (row.source === "personalized" && root.youtubePersonalized))
+                        model: homeRowOrder
                         delegate: GtvRow {
                             id: feedRow
-                            required property var modelData
+                            required property string rowKey
+                            readonly property var modelData: root.visibleHomeRows.find(row => row.id === rowKey)
+                                || { title: "", items: [] }
+                            required property int index
+                            readonly property bool circles: modelData.kind === "apps"
+                            Layout.topMargin: index !== 0 ? 0 : !hero.visible ? root.contentTop
+                                : rowKey === "picks" || rowKey === "continue" || root.homeSettings.order.length
+                                    || root.hiddenHome("picks") ? -root.heroOverlap : 0
                             title: modelData.title
                             sideMargin: root.sideMargin
-                            cardWidth: root.posterW
-                            cardHeight: Math.round(root.posterW * 9 / 16)
-                            itemSpacing: root.posterSpacing
-                            viewHeight: root.posterRowHeight
+                            cardWidth: circles ? root.circleD * 1.12 + 8 * root.u : root.posterW
+                            cardHeight: circles ? root.circleD : Math.round(root.posterW * 9 / 16)
+                            itemSpacing: circles ? 34 * root.u : root.posterSpacing
+                            viewHeight: circles ? root.circleD * 2.06 + 58 * root.u : root.posterRowHeight
                             model: modelData.items
-                            delegate: modelData.kind === "video" ? videoCard : posterCard
+                            delegate: circles ? circleCard : modelData.kind === "video" ? videoCard : posterCard
+                            previewEnabled: rowKey === "picks" || rowKey === "continue"
                             onNavigateUp: root.moveFocus(homePage.sections, feedRow, -1)
                             onNavigateDown: root.moveFocus(homePage.sections, feedRow, 1)
                             onGotFocus: root.ensureVisible(homeFlick, feedRow, root.contentTop)
@@ -1368,6 +1553,14 @@ FocusScope {
                             root.chooseTitlePlayer(modelData.action === "moviePlayer", settingCard);
                         } else if (modelData.action === "youtubePlayer") {
                             root.chooseVideoPlayer(settingCard);
+                        } else if (modelData.action === "search") {
+                            root.openSearch(settingCard);
+                        } else if (modelData.action === "update") {
+                            systemUpdate.returnTo = settingCard;
+                            systemUpdate.open();
+                        } else if (modelData.action === "customizeHome") {
+                            customizeHome.returnTo = settingCard;
+                            customizeHome.open();
                         } else if (modelData.action === "youtubeSettings") {
                             youtubeDialog.returnTo = settingCard;
                             youtubeDialog.open();
@@ -1406,6 +1599,7 @@ FocusScope {
                             { label: i18n("Series player"), icon: "video-x-generic", action: "seriesPlayer" },
                             { label: i18n("YouTube player"), icon: "video-x-generic", action: "youtubePlayer" },
                             { label: i18n("YouTube recommendations"), icon: "view-list-video", action: "youtubeSettings" },
+                            { label: i18n("Customize Home"), icon: "configure", action: "customizeHome" },
                             { label: i18n("Weather"),       icon: "weather-few-clouds",             action: "weather" },
                             { label: i18n("Wi-Fi"),         icon: "network-wireless",               action: "kcm_mediacenter_wifi" },
                             { label: i18n("Bluetooth"),     icon: "preferences-system-bluetooth",   action: "kcm_mediacenter_bluetooth" },
@@ -1428,6 +1622,7 @@ FocusScope {
                         cardHeight: root.cardH
                         delegate: actionCard
                         model: [
+                            { label: i18n("System Update"), icon: "system-software-update", action: "update" },
                             { label: i18n("All settings"), icon: "preferences-system", action: "settings" },
                             { label: i18n("Search"),       icon: "search",             action: "search" },
                             { label: Bigscreen.Global.launchReason === "swap" ? i18n("Exit Bigscreen") : i18n("Power"),
@@ -1564,6 +1759,29 @@ FocusScope {
                 }
             }
         }
+
+        GtvSearchPage {
+            id: searchPage
+            inset: root.contentTop
+            keyboardParent: root
+            sideMargin: root.sideMargin
+            posterWidth: root.posterW
+            posterHeight: Math.round(root.posterW * 9 / 16)
+            apps: root.drawerApps
+            games: root.gameLibrary
+            history: root.readList(Plasmoid.configuration.searchHistory)
+            request: (provider, term, callback) => root.helper("search", [provider, term], callback)
+            cancel: source => root.cancelCommand(source)
+            ensureVisible: (flick, item, inset) => root.ensureVisible(flick, item, inset)
+            titleDelegate: posterCard
+            videoDelegate: videoCard
+            appDelegate: searchAppCard
+            onRemember: term => {
+                Plasmoid.configuration.searchHistory = JSON.stringify([term]
+                    .concat(history.filter(old => old.toLowerCase() !== term.toLowerCase())).slice(0, 12));
+            }
+            onClearHistory: Plasmoid.configuration.searchHistory = "[]"
+        }
     }
 
     // Darkens the area behind the nav bar once Home is scrolled past the hero top
@@ -1631,11 +1849,13 @@ FocusScope {
 
             GtvTab {
                 id: tabSearch
+                property Item previousFocus
                 anchors.verticalCenter: parent.verticalCenter
                 iconName: "search"
                 KeyNavigation.right: tabHome
-                Keys.onDownPressed: root.focusPage()
-                onActivated: root.runAction("search")
+                Keys.onDownPressed: root.openSearch(tabSearch.previousFocus || root.tabForPage(root.currentPage))
+                selected: root.currentPage === 8
+                onActivated: root.openSearch(tabSearch.previousFocus || root.tabForPage(root.currentPage))
             }
 
             // Main navigation
@@ -1663,6 +1883,7 @@ FocusScope {
                     }
                     GtvTab {
                         id: tabLive
+                        visible: !root.hiddenHome("tabLive")
                         text: i18n("Live")
                         selected: root.currentPage === 1
                         KeyNavigation.left: tabHome
@@ -1673,6 +1894,7 @@ FocusScope {
                     }
                     GtvTab {
                         id: tabGames
+                        visible: !root.hiddenHome("tabGames")
                         text: i18n("Games")
                         selected: root.currentPage === 5
                         KeyNavigation.left: tabLive
@@ -1683,6 +1905,7 @@ FocusScope {
                     }
                     GtvTab {
                         id: tabMusic
+                        visible: !root.hiddenHome("tabMusic")
                         text: i18n("Music")
                         selected: root.currentPage === 6
                         KeyNavigation.left: tabGames
@@ -1703,6 +1926,7 @@ FocusScope {
                     }
                     GtvTab {
                         id: tabStore
+                        visible: !root.hiddenHome("tabStore")
                         text: i18n("Store")
                         selected: root.currentPage === 7
                         KeyNavigation.left: tabApps
@@ -1814,6 +2038,33 @@ FocusScope {
         operation: (action, callback) => root.youtubeSettings(action, callback)
     }
 
+    GtvUpdateDialog {
+        id: systemUpdate
+        parent: root
+        request: (action, revision, callback) => {
+            if (action === "status") {
+                root.helper("update", ["status"], callback);
+            } else {
+                root.run('systemd-run --user --quiet --collect --unit=fedoratv-updater'
+                    + ' --property=StandardOutput=null --property=StandardError=null'
+                    + ' --setenv=XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"'
+                    + ' --setenv=XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"'
+                    + ' python3 "${XDG_DATA_HOME:-$HOME/.local/share}/fedoratv/scripts/fedoratv-update.py" '
+                    + root.q(action) + " " + root.q(revision), callback);
+            }
+        }
+    }
+
+    GtvHomeDialog {
+        id: customizeHome
+        parent: root
+        rows: root.configuredRows
+        hiddenIds: root.homeSettings.hidden
+        onToggle: id => root.toggleHome(id)
+        onMove: (id, step) => root.moveHome(id, step)
+        onReset: Plasmoid.configuration.homeLayout = "{}"
+    }
+
     // ---- Actions popup ------------------------------------------------------------
     QQC2.Popup {
         id: actionsPopup
@@ -1837,8 +2088,8 @@ FocusScope {
             returnTo = null;
             if (target && target.visible && target.enabled) {
                 target.forceActiveFocus();
-            } else if (root.currentPage === 0 && yourAppsRow.visible) {
-                yourAppsRow.forceActiveFocus();
+            } else if (root.currentPage === 0 && homePage.focusFirst()) {
+                return;
             } else {
                 root.focusTabBar();
             }

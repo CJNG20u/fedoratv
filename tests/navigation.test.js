@@ -129,14 +129,17 @@ test("every top bar button dispatches its own destination", () => {
     const weatherChip = {};
     const context = vm.createContext({
         weatherChip,
+        tabSearch: {},
         root: {
+            tabForPage() { return null; },
+            openSearch() { routes.push(8); },
             openPage(page) { routes.push(page); },
             runAction(action) { routes.push(action); },
             openWeatherPicker(chip) { assert.equal(chip, weatherChip); routes.push("weather"); }
         }
     });
     const destinations = {
-        tabSearch: "search", tabHome: 0, tabLive: 1, tabGames: 5, tabMusic: 6, tabApps: 2, tabStore: 7,
+        tabSearch: 8, tabHome: 0, tabLive: 1, tabGames: 5, tabMusic: 6, tabApps: 2, tabStore: 7,
         tabWatchlist: 4, tabHomeControl: "kcm_mediacenter_kdeconnect", tabSettings: 3, weatherChip: "weather"
     };
     for (const [id, destination] of Object.entries(destinations)) {
@@ -165,7 +168,7 @@ test("focus restoration uses the current page when its previous tile disappears"
         currentPage, pendingTitleLaunch: false, lastFocus: { visible: false },
         gamesPage: { focusFirst() { restored = "games"; return true; } },
         youtubeDialog: { opened: false, restoreFocus() { restored = "youtube"; } },
-        homePage: {}, livePage: {}, appsPage: {}, settingsPage: {}, watchlistPage: {}, musicPage: {}, storePage: {},
+        homePage: {}, livePage: {}, appsPage: {}, settingsPage: {}, watchlistPage: {}, musicPage: {}, storePage: {}, searchPage: {},
         Bigscreen: { NavigationSoundEffects: { playMovingSound() {} } }
     };
     const context = vm.createContext(scope);

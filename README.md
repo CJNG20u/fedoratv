@@ -26,6 +26,10 @@ fedoratv replaces the KDE Plasma Bigscreen homescreen on Fedora with a Google TV
 - **Live feeds, zero setup** — Top movies and series from Stremio's Cinemeta for the hero and Top picks. Your installed Stremio / Nuvio / xFlowLab add-on catalogs become rows. **Trending on YouTube** comes from public Piped/Invidious APIs with an RSS fallback. Personalized recommendations are optional, using your YouTube session cookies without a separate server or yt-dlp.
 - **Open a recommended title directly** — The hero, Top picks, and add-on title rows open in the first installed app in the media catalog's player order. Use Menu on a title to choose a different installed player. xFlowLab opens the movie or series through its registered `xflowlab://` handler, using the IMDb ID when available and the TMDB ID otherwise. If the title has no usable link or the system cannot open it, Fedora TV launches xFlowLab normally. Stremio supports [title detail links](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/api/responses/meta.links.md). Your apps opens applications normally.
 - **Personalized YouTube** — Import or paste YouTube cookies to bring your signed-in home recommendations to Fedora TV. Choose VacuumTube, FreeTube, Automatic or your default browser for playback. Public trending videos remain available as a fallback.
+- **Focus-driven hero previews** — Move across Top Picks or Continue Watching with the remote or mouse to preview a title in the Home hero. The carousel resumes when you leave the row.
+- **Universal Search** — Select the magnifying glass and use the on-screen keyboard to search Cinemeta movies and series, YouTube, installed apps and games. Results open through the same player preferences as Home. Search history stays on this device and can be cleared on the search page.
+- **Customize Home** — In Settings, press OK to show or hide a row or optional tab, and use Left or Right to reorder rows. You can also turn off the hero or focus previews and restore the default layout.
+- **System Update** — Check the official main branch, review commit summaries, install the checked revision or roll back to the previous installation from Settings.
 - **Games library** — Discover installed games and launchers, add shortcuts, customize their order and launch Steam Big Picture from the couch.
 - **Native music player** — Connect Navidrome or another compatible Subsonic server, browse albums, artists, songs and playlists, search your library and keep music playing while navigating other tabs.
 - **Built-in app store** — Browse a curated Flathub catalog with artwork and app details, install, update, open or uninstall apps using your remote, and add installed apps to Your apps or Games.
@@ -40,7 +44,7 @@ fedoratv replaces the KDE Plasma Bigscreen homescreen on Fedora with a Google TV
 - Fedora with **KDE Plasma 6**
 - `plasma-bigscreen` (and `plasma-bigscreen-wayland` for the Wayland session)
 - `python3-pillow`, `python3-pyqt6-base`, `kf6-kconfig`, `glib2` — the installer offers to install anything missing
-- Optional: `qt6-qtdeclarative-devel` (`qmllint`, used to validate the QML before installing)
+- `qt6-qtdeclarative-devel` supplies `qmllint`, required by the installer and System Update.
 
 ## Install
 
@@ -80,13 +84,63 @@ FEDORATV_CITY="Berlin" FEDORATV_UNIT=C FEDORATV_YES=1 ./install.sh
 
 ## Upgrade
 
-Run the same one-liner again, or from your clone:
+Open **Settings → System Update**, choose **Check for Updates**, review **View Changes**,
+then choose **Install Update**. The updater fetches the exact checked main-branch commit,
+runs the installer's QML validation in staging, snapshots the installed package and
+helpers, and applies the update as your desktop user. Settings, accounts, and libraries
+stay in their existing locations. The operation runs in a separate user service.
+After a successful install or **Rollback**, use **Restart Plasma…** and confirm when ready.
+If a job was interrupted, retry from System Update to recover the previous working files.
+
+For an installation that predates the updater, run the standard installer once.
+For an existing source checkout:
 
 ```bash
-cd ~/fedoratv && git pull && ./install.sh
+cd ~/fedoratv && git pull --ff-only && ./install.sh
 ```
 
-Your settings, weather city, Watchlist and "Your apps" choices are kept. Accept the Plasma restart at the end.
+## Continue Watching and xFlowLab
+
+Continue Watching appears immediately below Top Picks in the default layout when a
+compatible xFlowLab installation supplies resumable entries. It shows actual saved
+progress and time left. Long OK or Menu offers **Resume**, **Start Over**, and
+**Remove from Continue Watching**. Removing an item hides that playback record locally.
+It may reappear after an updated play session.
+
+xFlowLab commit `1665d89` stores profile progress in the `progress` table of
+`${XDG_DATA_HOME:-$HOME/.local/share}/xflowlab/xflowlab.sqlite3`. Its registered
+`xflowlab://movie/…` and `xflowlab://series/…` handlers in `src/deep_links.py`
+and `src/window.py` open title details. The current integration requires the
+following upstream changes before the row can appear with live data.
+
+1. After activating a profile and after progress changes or remote history syncs,
+   atomically publish `xflowlab/fedoratv-playback-v1.json` under
+   `${XDG_DATA_HOME:-$HOME/.local/share}` with mode `0600`. Publish only the active
+   profile, using the merged progress source already used by
+   `LibraryController.refresh_continue_watching`. Replace the export on profile
+   changes and remove it when there is no usable profile. Preserve a usable
+   export across app exit if that profile remains the startup profile.
+2. Export `{"version":1,"profile":"2","items":[…]}`. Use a stable profile identifier
+   of up to 64 ASCII letters, digits, underscores or hyphens. Each row contains
+   `titlePath` (such as `movie/tt0133093`, `series/tt0944947`, or `series/tmdb/1399`),
+   `title`, `position` and `duration` in seconds, `updated` as a numeric Unix
+   timestamp, and `watched` as a boolean. For series, include `episode` in
+   `season:episode` form and only export episodes that can be mapped to an exact
+   player video ID. Supply optional `card`, `backdrop` and `logo` as accessible
+   file or HTTPS URLs, plus `year` and `synopsis` as strings. Exclude profile
+   names, account tokens, stream URLs and provider headers.
+3. Extend the registered URI handler to accept
+   `xflowlab://playback/v1/{resume|restart}/{profile}/{titlePath}[/season:episode]`.
+   Check the current profile and resolve the exact title and episode through the
+   existing parental controls, metadata and stream-selection flow. In
+   `PlaybackController.start_playback`, use a per-request override for the URI
+   action. Resume reads the current saved position for that video. Restart begins
+   at zero without changing the profile-wide resume preference or deleting saved
+   state before playback starts. Publish the export only when the app handles both
+   actions.
+
+Until that xFlowLab interface ships, the row stays hidden. Existing xFlowLab title
+links continue to open details.
 
 ## Remote control
 
@@ -256,6 +310,17 @@ The automated tests simulate task and dispatch events and check the URIs for 50 
 
 - [xStreamLab](https://github.com/CJNG20u/xlab-tv) — live TV and IPTV player for the same HTPC
 - [xlab-remote](https://github.com/CJNG20u/xlab-remote) — control the HTPC from your phone
+
+### Hardware verification
+
+On Plasma Bigscreen, compare Home before and after enabling the default layout.
+Move across Top Picks with the D-pad and mouse, then press OK during a rapid move
+to confirm the selected card opens. Search using the on-screen keyboard, play a
+YouTube result with VacuumTube selected, and use Back to verify focus restoration.
+Hide a tab, re-order a row, and restart Plasma to verify persistence. Test an update
+and rollback on a spare installation. With a compatible xFlowLab build, repeat
+with a partially played movie and episode and exercise all three card actions.
+
 
 ## License
 

@@ -36,6 +36,46 @@ FocusScope {
     signal menuRequested(var item)
 
     property var items: []
+    property var previewItems: []
+    property int previewIndex: -1
+    property var previewItem: null
+    property int backdropFadeDuration: 700
+    property var previewDetails: item => ""
+    readonly property var carouselItem: items.length ? items[Math.min(index, items.length - 1)] : null
+    readonly property var previewCandidate: previewIndex >= 0 ? (previewItems[previewIndex] || null) : null
+
+    onPreviewCandidateChanged: {
+        previewDelay.stop();
+        if (previewCandidate) {
+            if (previewItem) {
+                loading = -1;
+            }
+            previewDelay.restart();
+        } else if (previewItem) {
+            backdropFadeDuration = 300;
+            previewItem = null;
+            loadArtwork();
+        }
+    }
+    Timer {
+        id: previewDelay
+        interval: 200
+        onTriggered: {
+            hero.backdropFadeDuration = 300;
+            hero.previewItem = hero.previewCandidate;
+            hero.loadArtwork();
+        }
+    }
+    Repeater {
+        model: hero.previewCandidate ? [-1, 1] : []
+        delegate: Image {
+            required property int modelData
+            visible: false
+            asynchronous: true
+            sourceSize.width: 1280
+            source: hero.artFor(hero.previewItems[hero.previewIndex + modelData])
+        }
+    }
     property int index: 0
     property real sideMargin: 96 * u
     // Height of the band at the bottom that the first row overlaps
@@ -43,7 +83,7 @@ FocusScope {
     readonly property color pageColor: "#0B0D12"
 
     readonly property real u: Math.max(0.6, Screen.height / 1080)
-    readonly property var current: items.length > 0 ? items[Math.min(index, items.length - 1)] : null
+    readonly property var current: previewItem || carouselItem
 
     Layout.fillWidth: true
     visible: items.length > 0
@@ -55,8 +95,11 @@ FocusScope {
     Timer {
         interval: 9000
         repeat: true
-        running: hero.visible && !hero.activeFocus && hero.items.length > 1
-        onTriggered: hero.index = (hero.index + 1) % hero.items.length
+        running: hero.visible && !hero.activeFocus && !hero.previewCandidate && hero.items.length > 1
+        onTriggered: {
+            hero.backdropFadeDuration = 700;
+            hero.index = (hero.index + 1) % hero.items.length;
+        }
     }
 
     Keys.onPressed: (event) => {
@@ -64,6 +107,7 @@ FocusScope {
         case Qt.Key_Left:
             if (index > 0) {
                 Bigscreen.NavigationSoundEffects.playMovingSound();
+                backdropFadeDuration = 700;
                 index--;
             }
             event.accepted = true;
@@ -71,6 +115,7 @@ FocusScope {
         case Qt.Key_Right:
             if (index < items.length - 1) {
                 Bigscreen.NavigationSoundEffects.playMovingSound();
+                backdropFadeDuration = 700;
                 index++;
             }
             event.accepted = true;
@@ -87,15 +132,15 @@ FocusScope {
         case Qt.Key_Enter:
         case Qt.Key_Select:
         case Qt.Key_Space:
-            if (!event.isAutoRepeat && hero.current) {
-                hero.launchRequested(hero.current);
+            if (!event.isAutoRepeat && hero.carouselItem) {
+                hero.launchRequested(hero.carouselItem);
             }
             event.accepted = true;
             break;
         case Qt.Key_Menu:
         case Qt.Key_Context1:
-            if (!event.isAutoRepeat && hero.current) {
-                hero.menuRequested(hero.current);
+            if (!event.isAutoRepeat && hero.carouselItem) {
+                hero.menuRequested(hero.carouselItem);
             }
             event.accepted = true;
             break;
@@ -171,53 +216,92 @@ FocusScope {
     }
 
     // ---- Backdrop with cross-fade ------------------------------------------
-    // `back` keeps showing the previous image while `front` loads the new one.
-    Image {
-        id: back
-        anchors.fill: parent
-        fillMode: Image.PreserveAspectCrop
-        asynchronous: true
-        sourceSize.width: 1280
+    // Keep the displayed image on its original layer while the other loads.
+    property int displayed: -1
+    property int loading: -1
+
+    function loadArtwork() {
+        const shown = displayed >= 0 ? layers.itemAt(displayed) as Image : null;
+        if (shown && String(shown.source) === artSource) {
+            loading = -1;
+            return;
+        }
+        if (!artSource) {
+            loading = -1;
+            displayed = -1;
+            return;
+        }
+        const next = displayed === 0 ? 1 : 0;
+        const layer = layers.itemAt(next) as Image;
+        if (layer) {
+            loading = next;
+            layer.source = artSource;
+            acceptArtwork(next, layer);
+        }
     }
-    Image {
-        id: front
+
+    function acceptArtwork(layerIndex, layer) {
+        if (layerIndex !== loading || String(layer.source) !== artSource) {
+            return;
+        }
+        if (layer.status === Image.Ready) {
+            loading = -1;
+            const old = displayed >= 0 ? layers.itemAt(displayed) : null;
+            if (old) {
+                old.z = 0;
+            }
+            layer.z = 1;
+            layer.reveal();
+            displayed = layerIndex;
+        } else if (layer.status === Image.Error) {
+            loading = -1;
+            displayed = -1;
+        }
+    }
+
+    Item {
         anchors.fill: parent
-        fillMode: Image.PreserveAspectCrop
-        asynchronous: true
-        sourceSize.width: 1280
-        transformOrigin: Item.Right
-        opacity: 0
-        onStatusChanged: {
-            if (status === Image.Ready) {
-                fadeIn.restart();
-                pushIn.restart();
+        Repeater {
+            id: layers
+            model: 2
+            delegate: Image {
+                id: layer
+                required property int index
+                anchors.fill: parent
+                fillMode: Image.PreserveAspectCrop
+                asynchronous: true
+                sourceSize.width: 1280
+                transformOrigin: Item.Right
+                visible: hero.displayed >= 0 && status === Image.Ready
+                opacity: 0
+
+                function reveal() {
+                    fadeIn.stop();
+                    opacity = 0;
+                    fadeIn.restart();
+                    pushIn.restart();
+                }
+                onStatusChanged: hero.acceptArtwork(index, layer)
+                NumberAnimation on opacity {
+                    id: fadeIn
+                    running: false
+                    to: 1
+                    duration: hero.backdropFadeDuration
+                    easing.type: Easing.InOutQuad
+                }
+                NumberAnimation on scale {
+                    id: pushIn
+                    running: false
+                    from: 1.0
+                    to: 1.05
+                    duration: 12000
+                    easing.type: Easing.OutQuad
+                }
             }
         }
-        NumberAnimation on opacity {
-            id: fadeIn
-            running: false
-            to: 1
-            duration: 700
-            easing.type: Easing.InOutQuad
-        }
-        NumberAnimation on scale {
-            id: pushIn
-            running: false
-            from: 1.0
-            to: 1.05
-            duration: 12000
-            easing.type: Easing.OutQuad
-        }
     }
-    onArtSourceChanged: {
-        fadeIn.stop();
-        pushIn.stop();
-        back.source = front.status === Image.Ready ? front.source : "";
-        front.opacity = 0;
-        front.scale = 1.0;
-        front.source = artSource;
-    }
-    Component.onCompleted: front.source = artSource
+    onArtSourceChanged: loadArtwork()
+    Component.onCompleted: loadArtwork()
 
     // ---- Scrims ------------------------------------------------------------
     // Top: keeps the nav bar legible over bright artwork
@@ -279,7 +363,8 @@ FocusScope {
         // Provider / category tag, e.g. "TMDB · MOVIE · SCIENCE FICTION"
         QQC2.Label {
             Layout.fillWidth: true
-            text: hero.current ? (hero.current.tag || "") : ""
+            text: hero.current ? [hero.current.tag || hero.current.year,
+                hero.previewItem ? hero.previewDetails(hero.previewItem) : ""].filter(Boolean).join("  ·  ") : ""
             visible: text.length > 0
             color: Qt.rgba(1, 1, 1, 0.78)
             font.pixelSize: 17 * hero.u
@@ -411,14 +496,14 @@ FocusScope {
     TapHandler {
         onTapped: {
             hero.forceActiveFocus();
-            if (hero.current) {
-                hero.launchRequested(hero.current);
+            if (hero.carouselItem) {
+                hero.launchRequested(hero.carouselItem);
             }
         }
         onLongPressed: {
             hero.forceActiveFocus();
-            if (hero.current) {
-                hero.menuRequested(hero.current);
+            if (hero.carouselItem) {
+                hero.menuRequested(hero.carouselItem);
             }
         }
     }

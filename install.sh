@@ -84,6 +84,37 @@ if [ -z "$SRC" ]; then
 fi
 [ -d "$SRC/plasma/plasmoids/$PKGID" ] || die "Incomplete source tree: $SRC"
 
+# Shared by the interactive installer and the per-user updater.
+stage_package() {
+    local stage="$1"
+    [ -d "$STOCK" ] || die "Plasma Bigscreen is not installed (missing $STOCK)."
+    cp -a "$STOCK" "$stage"
+    cp -a "$SRC/plasma/plasmoids/$PKGID/." "$stage/"
+    printf 'fedoratv\n' > "$stage/contents/ui/gtv/.fedoratv"
+    say "Validating QML with qmllint…"
+    bash "$SRC/scripts/validate.sh" --syntax-only "$stage" || die "QML validation failed."
+}
+
+stage_helpers() {
+    local destination="$1" units="$2"
+    mkdir -p "$destination/scripts" "$destination/remote" "$units"
+    install -m 0755 "$SRC"/scripts/fedoratv-*.py "$SRC/scripts/validate.sh" "$destination/scripts/"
+    install -m 0644 "$SRC/scripts/fedoratv-store-catalog.json" "$destination/scripts/"
+    install -m 0755 "$SRC/scripts/remote-keytest.sh" "$destination/remote/"
+    install -m 0644 "$SRC/config/udev/90-fedoratv-remote.hwdb" "$destination/remote/"
+    install -m 0755 "$SRC/uninstall.sh" "$destination/uninstall.sh"
+    cp "$SRC/config/plasma-bigscreen-inputhandlerrc" "$destination/plasma-bigscreen-inputhandlerrc.template"
+    sed "s#%h/.local/share/fedoratv#$FTV#g" "$SRC/config/systemd/fedoratv-feed.service" > "$units/fedoratv-feed.service"
+    cp "$SRC/config/systemd/fedoratv-feed.timer" "$units/fedoratv-feed.timer"
+}
+
+if [ "${1:-}" = "--stage-update" ]; then
+    [ -d "${2:?Provide an empty staging directory}" ] || die "Missing staging directory."
+    stage_package "$2/homescreen"
+    stage_helpers "$2/assets" "$2/units"
+    exit 0
+fi
+
 # ---------------------------------------------------------------- system checks
 say "Checking your system…"
 OS_ID=""; OS_NAME="unknown"
@@ -123,6 +154,9 @@ python3 -c 'import PIL' 2>/dev/null || need_pkgs+=(python3-pillow)
 python3 -I -c 'from PyQt6 import QtWidgets' 2>/dev/null || need_pkgs+=(python3-pyqt6-base)
 have kwriteconfig6 || need_pkgs+=(kf6-kconfig)
 have gio || need_pkgs+=(glib2)
+if ! have qmllint && ! have qmllint6 && [ ! -x /usr/lib64/qt6/bin/qmllint ] && [ ! -x /usr/lib/qt6/bin/qmllint ]; then
+    need_pkgs+=(qt6-qtdeclarative-devel)
+fi
 if [ "${#need_pkgs[@]}" -gt 0 ]; then
     warn "Missing packages: ${need_pkgs[*]}"
     if have dnf && confirm "Install them now with: sudo dnf install ${need_pkgs[*]} ?" y; then
@@ -191,23 +225,9 @@ fi
 say "Weather: $city, °$unit"
 
 # ---------------------------------------------------------------- homescreen package
-# Stock KDE package + fedoratv's files on top, assembled and validated off to the
-# side, then swapped in. A failed validation leaves your current setup untouched.
 STAGE="$FTV/stage"
 rm -rf "$STAGE"
-cp -a "$STOCK" "$STAGE"
-cp -a "$SRC/plasma/plasmoids/$PKGID/." "$STAGE/"
-printf 'fedoratv\n' > "$STAGE/contents/ui/gtv/.fedoratv"
-
-if have qmllint || have qmllint6 || [ -x /usr/lib64/qt6/bin/qmllint ] || [ -x /usr/lib/qt6/bin/qmllint ]; then
-    say "Validating QML with qmllint…"
-    if ! bash "$SRC/scripts/validate.sh" --syntax-only "$STAGE"; then
-        rm -rf "$STAGE"
-        die "QML validation failed. Nothing was changed. Please report this at $REPO_URL/issues"
-    fi
-else
-    warn "qmllint not installed; skipping QML validation (sudo dnf install qt6-qtdeclarative-devel)."
-fi
+stage_package "$STAGE"
 
 mkdir -p "$(dirname "$TARGET")"
 rm -rf "$TARGET"
@@ -215,21 +235,12 @@ mv "$STAGE" "$TARGET"
 say "Homescreen installed: $TARGET"
 
 # ---------------------------------------------------------------- helpers, units, extras
-mkdir -p "$FTV/scripts" "$FTV/remote" "$FTV/backdrops" "$CACHE/fedoratv"
-install -m 0755 "$SRC"/scripts/fedoratv-*.py "$SRC/scripts/validate.sh" "$FTV/scripts/"
-install -m 0644 "$SRC/scripts/fedoratv-store-catalog.json" "$FTV/scripts/"
-install -m 0755 "$SRC/scripts/remote-keytest.sh" "$FTV/remote/"
-install -m 0644 "$SRC/config/udev/90-fedoratv-remote.hwdb" "$FTV/remote/"
-install -m 0755 "$SRC/uninstall.sh" "$FTV/uninstall.sh"
-cp "$SRC/config/plasma-bigscreen-inputhandlerrc" "$FTV/plasma-bigscreen-inputhandlerrc.template"
+mkdir -p "$FTV/backdrops" "$CACHE/fedoratv"
+stage_helpers "$FTV" "$CONF/systemd/user"
 if [ ! -e "$CONF/plasma-bigscreen-inputhandlerrc" ]; then
     cp "$SRC/config/plasma-bigscreen-inputhandlerrc" "$CONF/plasma-bigscreen-inputhandlerrc"
 fi
 
-UNITS="$CONF/systemd/user"
-mkdir -p "$UNITS"
-sed "s#%h/.local/share/fedoratv#$FTV#g" "$SRC/config/systemd/fedoratv-feed.service" > "$UNITS/fedoratv-feed.service"
-cp "$SRC/config/systemd/fedoratv-feed.timer" "$UNITS/fedoratv-feed.timer"
 if [ "${FEDORATV_SKIP_SYSTEMD:-0}" != 1 ] && have systemctl; then
     systemctl --user daemon-reload
     systemctl --user enable --now fedoratv-feed.timer >/dev/null
@@ -249,6 +260,9 @@ if [ ! -e "$MARKER" ] && [ "$INTERACTIVE" = 1 ] && have flatpak \
     fi
 fi
 
+if have git && [ -e "$SRC/.git" ]; then
+    REF=$(git -C "$SRC" rev-parse HEAD)
+fi
 printf 'version=%s\ninstalled=%s\nsource=%s\n' "$REF" "$(date -Iseconds)" "$REPO_URL" > "$MARKER"
 
 # ---------------------------------------------------------------- done

@@ -8,6 +8,7 @@ import org.kde.bigscreen as Bigscreen
 
 QQC2.TextField {
     id: field
+    property Item keyboardParent
     property bool extendedKeyboard: false
     readonly property alias keyboardOpen: keyboard.opened
     signal navigateUp()
@@ -34,7 +35,7 @@ QQC2.TextField {
             "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
         ]
         id: keyboard
-        parent: QQC2.Overlay.overlay
+        parent: field.keyboardParent || QQC2.Overlay.overlay
         anchors.centerIn: parent
         modal: true
         focus: true

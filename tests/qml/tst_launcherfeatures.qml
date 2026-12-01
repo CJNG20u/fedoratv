@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: MIT
+import QtQuick
+import QtTest
+import "../../plasma/plasmoids/org.kde.bigscreen.homescreen/contents/ui/gtv" as Gtv
+
+Item {
+    id: scene
+    width: 900
+    height: 650
+    property var requests: []
+    property var canceled: []
+    property string launched: ""
+    property var choices: []
+    function i18n(message) { return message; }
+
+    Gtv.GtvHero {
+        id: hero
+        width: scene.width
+        height: 380
+        items: [{ title: "Carousel", backdrop: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGO4I8IAAALAAPGv/Ng2AAAAAElFTkSuQmCC" }]
+        previewItems: picks.model
+        previewIndex: picks.previewIndex
+        onLaunchRequested: item => scene.launched = item.title
+    }
+
+    Gtv.GtvRow {
+        id: picks
+        y: 400
+        width: scene.width
+        height: implicitHeight
+        previewEnabled: true
+        model: [
+            { title: "One", backdrop: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGO4I8IAAALAAPGv/Ng2AAAAAElFTkSuQmCC" },
+            { title: "Two", backdrop: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNguCMCAAHQAPGURZOGAAAAAElFTkSuQmCC" },
+            { title: "Three", backdrop: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQYbgDAAEcAPHDkqMjAAAAAElFTkSuQmCC" }
+        ]
+        delegate: Gtv.GtvPosterCard {
+            required property var modelData
+            required property int index
+            title: modelData.title
+            onActivated: scene.launched = title
+            onHoveredChanged: {
+                if (hovered) {
+                    picks.hoverIndex = index;
+                } else if (picks.hoverIndex === index) {
+                    picks.hoverIndex = -1;
+                }
+            }
+        }
+    }
+
+    Gtv.GtvSearchPage {
+        id: search
+        anchors.fill: parent
+        visible: false
+        keyboardParent: scene
+        sideMargin: 30
+        posterWidth: 180
+        posterHeight: 100
+        request: (provider, term, done) => {
+            const token = provider + ":" + term;
+            scene.requests.push({ token: token, done: done });
+            return token;
+        }
+        cancel: token => scene.canceled.push(token)
+    }
+
+    Gtv.GtvHomeDialog {
+        id: customize
+        parent: scene
+        returnTo: picks
+        rows: [{ id: "picks", title: "Top Picks" }, { id: "continue", title: "Continue Watching" }]
+        onMove: (id, step) => scene.choices.push([id, step])
+        onToggle: id => scene.choices.push(id)
+    }
+
+    Gtv.GtvUpdateDialog {
+        id: update
+        parent: scene
+        returnTo: picks
+        request: (action, revision, done) => {
+            if (action === "status") {
+                done(0, '{"installed":"old","latest":"new","rollback":true}');
+            } else {
+                scene.choices.push(action);
+                done(0, "");
+            }
+        }
+    }
+
+    TestCase {
+        name: "LauncherFeatures"
+        when: windowShown
+
+        function init() {
+            picks.currentIndex = 0;
+            picks.hoverIndex = -1;
+            hero.forceActiveFocus();
+            scene.launched = "";
+            scene.choices = [];
+            scene.requests = [];
+            scene.canceled = [];
+        }
+
+        function test_focusRapidMovementAndActivation() {
+            picks.forceActiveFocus();
+            keyClick(Qt.Key_Right);
+            compare(picks.currentIndex, 1);
+            compare(hero.current.title, "Carousel");
+            keyClick(Qt.Key_Right);
+            compare(picks.currentIndex, 2);
+            keyClick(Qt.Key_Return);
+            compare(scene.launched, "Three");
+            tryCompare(hero, "previewItem", picks.model[2]);
+            verify(picks.activeFocus);
+            hero.forceActiveFocus();
+            compare(hero.current.title, "Carousel");
+        }
+
+        function test_hoverAndStaleArtwork() {
+            const list = picks.listView;
+            verify(list);
+            mouseMove(list, 100, 40);
+            tryCompare(picks, "hoverIndex", 0);
+            tryCompare(hero, "previewItem", picks.model[0]);
+            tryVerify(() => hero.displayed >= 0);
+            const displayed = hero.displayed;
+            // A superseded layer finishing after the user moved must not become visible.
+            hero.acceptArtwork(1 - displayed, { source: hero.artSource, status: Image.Ready });
+            compare(hero.displayed, displayed);
+            mouseMove(scene, 10, 10);
+            tryCompare(hero, "previewItem", null);
+        }
+
+        function test_customizeRemoteAndReturnFocus() {
+            customize.open();
+            tryVerify(() => customize.opened);
+            keyClick(Qt.Key_Right);
+            compare(scene.choices[0], ["picks", 1]);
+            keyClick(Qt.Key_Return);
+            compare(scene.choices[1], "continue");
+            keyClick(Qt.Key_Escape);
+            tryVerify(() => !customize.opened);
+            verify(picks.activeFocus);
+        }
+
+        function test_updateRestartRequiresConfirmation() {
+            update.open();
+            tryVerify(() => update.opened);
+            keyClick(Qt.Key_Down);
+            keyClick(Qt.Key_Down);
+            keyClick(Qt.Key_Down);
+            keyClick(Qt.Key_Down);
+            keyClick(Qt.Key_Return);
+            verify(update.confirmingRestart);
+            compare(scene.choices.length, 0);
+            keyClick(Qt.Key_Return);
+            compare(scene.choices, ["restart"]);
+            update.close();
+            tryVerify(() => !update.opened);
+            verify(picks.activeFocus);
+        }
+
+        function test_searchDebouncesAndCancelsStaleResults() {
+            search.visible = true;
+            search.focusFirst();
+            keyClick(Qt.Key_A);
+            keyClick(Qt.Key_B);
+            tryVerify(() => scene.requests.length === 3);
+            compare(scene.requests[0].token, "movie:ab");
+            keyClick(Qt.Key_C);
+            compare(scene.canceled.length, 3);
+            scene.requests[0].done(0, '[{"id":"stale"}]');
+            compare(Object.keys(search.results).length, 0);
+            tryVerify(() => scene.requests.length === 6);
+            scene.requests[3].done(0, '[{"id":"fresh"}]');
+            scene.requests[4].done(1, "");
+            scene.requests[5].done(0, "[]");
+            compare(search.pending, 0);
+            compare(search.errors, 1);
+            compare(search.results.movie[0].id, "fresh");
+            search.visible = false;
+        }
+    }
+}

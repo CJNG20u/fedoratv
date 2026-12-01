@@ -19,6 +19,9 @@ Item {
     signal activated()
     signal menuRequested()
 
+    property string subtitle
+    property real progress: -1
+    readonly property alias hovered: pointer.hovered
     property string title
     property url artSource
     property var badgeIcon             // icon name of the app that opens it
@@ -147,6 +150,22 @@ Item {
             }
         }
 
+        Rectangle {
+            visible: card.progress >= 0
+            x: 10 * card.u
+            width: parent.width - 2 * x
+            y: parent.height - 8 * card.u
+            height: 4 * card.u
+            radius: height / 2
+            color: "#66000000"
+            Rectangle {
+                width: parent.width * Math.max(0, card.progress)
+                height: parent.height
+                radius: parent.radius
+                color: "white"
+            }
+        }
+
         // 2.5px white focus ring, offset from the artwork
         Rectangle {
             anchors.fill: parent
@@ -166,14 +185,16 @@ Item {
             top: tile.bottom
             topMargin: 16 * card.u
         }
-        visible: card.focused
-        text: card.title
+        visible: card.focused || card.progress >= 0
+        text: [card.title, card.subtitle].filter(Boolean).join("  ·  ")
         color: "white"
         font.pixelSize: 21 * card.u
         font.weight: Font.Medium
         elide: Text.ElideRight
         maximumLineCount: 1
     }
+
+    HoverHandler { id: pointer }
 
     TapHandler {
         onTapped: {

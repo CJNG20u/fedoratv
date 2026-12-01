@@ -16,6 +16,10 @@ FocusScope {
     signal navigateDown()
     signal gotFocus()
 
+    property bool previewEnabled: false
+    property int hoverIndex: -1
+    readonly property alias listView: view
+    readonly property int previewIndex: hoverIndex >= 0 ? hoverIndex : (activeFocus ? currentIndex : -1)
     property string title
     property alias model: view.model
     property alias delegate: view.delegate
@@ -89,6 +93,7 @@ FocusScope {
         Keys.onLeftPressed: (event) => {
             if (currentIndex > 0) {
                 Bigscreen.NavigationSoundEffects.playMovingSound();
+                row.hoverIndex = -1;
                 currentIndex--;
                 event.accepted = true;
             } else {
@@ -98,6 +103,7 @@ FocusScope {
         Keys.onRightPressed: (event) => {
             if (currentIndex < count - 1) {
                 Bigscreen.NavigationSoundEffects.playMovingSound();
+                row.hoverIndex = -1;
                 currentIndex++;
                 event.accepted = true;
             } else {
@@ -106,11 +112,13 @@ FocusScope {
         }
         Keys.onUpPressed: (event) => {
             Bigscreen.NavigationSoundEffects.playMovingSound();
+            row.hoverIndex = -1;
             row.navigateUp();
             event.accepted = true;
         }
         Keys.onDownPressed: (event) => {
             Bigscreen.NavigationSoundEffects.playMovingSound();
+            row.hoverIndex = -1;
             row.navigateDown();
             event.accepted = true;
         }

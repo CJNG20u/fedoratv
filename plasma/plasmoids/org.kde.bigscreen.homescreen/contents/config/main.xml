@@ -41,5 +41,8 @@
         <default>[]</default>
     </entry>
     <entry name="games" type="String"><default>{}</default></entry>
+    <entry name="homeLayout" type="String"><default>{}</default></entry>
+    <entry name="removedPlayback" type="String"><default>{}</default></entry>
+    <entry name="searchHistory" type="String"><default>[]</default></entry>
 </group>
 </kcfg>
