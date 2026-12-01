@@ -39,6 +39,7 @@ import org.kde.private.biglauncher 1.0
 
 import "gtv"
 import "gtv/catalog.js" as Catalog
+import "gtv/games.js" as Games
 
 FocusScope {
     id: root
@@ -64,7 +65,7 @@ FocusScope {
     readonly property real circleD: 88 * u
     readonly property color pageColor: "#0B0D12"
 
-    // 0 = Home, 1 = Live, 2 = Apps, 3 = Settings (gear), 4 = Watchlist (+)
+    // Stack order also indexes the page focus and navigation targets.
     property int currentPage: 0
     property Item lastFocus: null
     property real zoomScale: 1
@@ -115,7 +116,7 @@ FocusScope {
 
     // ---- Back key: content -> nav bar -> Home tab -> home overlay ----------
     Bigscreen.BackHandler.enabled: !titleLaunchOverlay.visible && !tabHome.activeFocus
-        && !actionsPopup.opened && !weatherDialog.opened && !youtubeDialog.opened
+        && !actionsPopup.opened && !weatherDialog.opened && !youtubeDialog.opened && !gameSearch.keyboardOpen
     Bigscreen.BackHandler.onActivated: {
         Bigscreen.NavigationRumble.playNavigationRumble();
         if (root.tabBarHasFocus()) {
@@ -132,13 +133,13 @@ FocusScope {
             titleLaunchOverlay.forceActiveFocus();
         } else if (lastFocus && lastFocus.visible) {
             lastFocus.forceActiveFocus();
-        } else if (!homePage.focusFirst()) {
-            tabHome.forceActiveFocus();
+        } else if (!focusPage()) {
+            tabForPage(currentPage).forceActiveFocus();
         }
     }
 
     function tabForPage(page) {
-        return [tabHome, tabLive, tabApps, tabSettings, tabWatchlist][page];
+        return [tabHome, tabLive, tabApps, tabSettings, tabWatchlist, tabGames][page];
     }
 
     function tabBarHasFocus() {
@@ -151,10 +152,12 @@ FocusScope {
     }
 
     function focusPage() {
-        const page = [homePage, livePage, appsPage, settingsPage, watchlistPage][currentPage];
+        const page = [homePage, livePage, appsPage, settingsPage, watchlistPage, gamesPage][currentPage];
         if (page.focusFirst()) {
             Bigscreen.NavigationSoundEffects.playMovingSound();
+            return true;
         }
+        return false;
     }
 
     function openPage(page) {
@@ -312,7 +315,7 @@ FocusScope {
         return out;
     }
 
-    property var scannedApps: []        // whitelisted entries from fedoratv-apps.py
+    property var scannedApps: []
     function scanApps() {
         run('python3 -I "${XDG_DATA_HOME:-$HOME/.local/share}/fedoratv/scripts/fedoratv-apps.py"', (code, out) => {
             if (code === 0) {
@@ -324,8 +327,9 @@ FocusScope {
         try {
             const list = JSON.parse(text).map(x => Object.assign(Catalog.describe({
                 name: x.name, icon: x.icon, comment: "", storageId: x.id, categories: x.categories
-            }), { path: x.path, takesUrl: x.takesUrl, takesUri: x.takesUri }));
-            scannedApps = list.filter(a => !a.denied);
+            }), { path: x.path, takesUrl: x.takesUrl, takesUri: x.takesUri,
+                artwork: x.artwork, game: Games.isGame(x.categories, x.id) }));
+            scannedApps = list;
         } catch (err) {
             console.warn("fedoratv: app scan failed:", err);
         }
@@ -355,6 +359,8 @@ FocusScope {
                 byId[s.id].path = s.path;
                 byId[s.id].takesUrl = s.takesUrl;
                 byId[s.id].takesUri = s.takesUri;
+                byId[s.id].artwork = s.artwork;
+                byId[s.id].game = s.game;
             } else {
                 const e = Object.assign({}, s, { scanOnly: true });
                 byId[s.id] = e;
@@ -438,6 +444,65 @@ FocusScope {
             storageId: m.ApplicationStorageIdRole ?? "",
             categories: m.ApplicationCategoriesRole ?? []
         });
+    }
+    readonly property var gameSettings: {
+        try {
+            const value = JSON.parse(Plasmoid.configuration.games);
+            return {
+                pinned: Array.isArray(value.pinned) ? value.pinned : [],
+                hidden: Array.isArray(value.hidden) ? value.hidden : [],
+                order: Array.isArray(value.order) ? value.order : []
+            };
+        } catch (err) {
+            return { pinned: [], hidden: [], order: [] };
+        }
+    }
+    readonly property var gameLibrary: Games.library(
+        installedApps.concat(everyApp.filter(app => !installedApps.some(installed => installed.id === app.id))),
+        gameSettings)
+    function editGame(app, add) {
+        Plasmoid.configuration.games = JSON.stringify(Games.edit(gameSettings, app.id, add));
+    }
+    function moveGame(app, step) {
+        Plasmoid.configuration.games = JSON.stringify(Games.move(gameSettings, gameLibrary, app.id, step));
+        restoreGameTile(app.id);
+    }
+    function restoreGameTile(id) {
+        Qt.callLater(function() {
+            if (root.currentPage !== 5) {
+                return;
+            }
+            const index = Games.search(root.gameLibrary, gameSearch.text).findIndex(app => app.id === id);
+            if (index >= 0) {
+                gamesRow.currentIndex = index;
+            }
+            gamesPage.focusFirst();
+        });
+    }
+    function openGameActions(app, returnTo) {
+        const actions = [{ text: i18n("Open %1", app.name), icon: app.icon, run: () => root.openApp(app) }];
+        if (Games.isSteam(app)) {
+            actions.push({ text: i18n("Open Steam Big Picture"), icon: "input-gamepad", run: () => {
+                Plasmoid.showAppLaunchScreen(app.name, app.icon);
+                root.run(app.id.toLowerCase() === "com.valvesoftware.steam"
+                    ? "flatpak run com.valvesoftware.Steam -bigpicture" : "steam -bigpicture");
+            } });
+        }
+        const index = gameLibrary.findIndex(item => item.id === app.id);
+        if (index > 0) {
+            actions.push({ text: i18n("Move left"), icon: "go-previous", run: () => root.moveGame(app, -1) });
+        }
+        if (index < gameLibrary.length - 1) {
+            actions.push({ text: i18n("Move right"), icon: "go-next", run: () => root.moveGame(app, 1) });
+        }
+        actions.push({ text: i18n("Remove from Games"), icon: "list-remove", run: () => {
+            root.editGame(app, false);
+            root.restoreGameTile("");
+        } });
+        actionsPopup.item = { title: app.name };
+        actionsPopup.actions = actions;
+        actionsPopup.returnTo = returnTo;
+        actionsPopup.open();
     }
     // Live tab keeps every detected media app, even ones removed from Home
     readonly property var liveApps: curatedApps.filter(a => Catalog.isLive(a))
@@ -905,6 +970,9 @@ FocusScope {
         } else {
             acts.push({ text: i18n("Add to Your apps"), icon: "list-add", run: () => root.addToYourApps(app) });
         }
+        const added = gameLibrary.some(game => game.id === app.id);
+        acts.push({ text: added ? i18n("Remove from Games") : i18n("Add to Games"),
+            icon: added ? "list-remove" : "list-add", run: () => root.editGame(app, !added) });
         actionsPopup.item = { title: app.name };
         actionsPopup.actions = acts;
         actionsPopup.returnTo = returnTo;
@@ -1385,6 +1453,62 @@ FocusScope {
                 onNavigateUp: root.focusTabBar()
             }
         }
+
+        FocusScope {
+            id: gamesPage
+            function focusFirst() {
+                if (gamesRow.visible) {
+                    gamesRow.forceActiveFocus();
+                } else {
+                    gameSearch.forceActiveFocus();
+                }
+                return true;
+            }
+
+            GtvSearchField {
+                id: gameSearch
+                x: root.sideMargin
+                y: root.contentTop
+                width: Math.min(parent.width / 2, 500 * root.u)
+                placeholderText: i18n("Search games")
+                onNavigateUp: root.focusTabBar()
+                onNavigateDown: if (gamesRow.visible) gamesRow.forceActiveFocus()
+            }
+
+            QQC2.Label {
+                anchors.centerIn: parent
+                visible: !gamesRow.visible
+                text: gameSearch.text ? i18n("No matching games")
+                    : i18n("Installed games appear here. Use the Apps menu to add more.")
+                color: "#bdc1c6"
+            }
+
+            GtvRow {
+                id: gamesRow
+                anchors { left: parent.left; right: parent.right; top: gameSearch.bottom; topMargin: 32 * root.u }
+                title: i18n("Game library")
+                sideMargin: root.sideMargin
+                cardWidth: root.cardW
+                cardHeight: root.cardH
+                model: Games.search(root.gameLibrary, gameSearch.text)
+                onNavigateUp: gameSearch.forceActiveFocus()
+                delegate: GtvCard {
+                    id: gameTile
+                    required property var modelData
+                    required property int index
+                    cardWidth: root.cardW
+                    cardHeight: root.cardH
+                    glass: true
+                    menuOnHold: true
+                    text: modelData.name
+                    iconSource: modelData.icon || "input-gamepad"
+                    artworkSource: root.fileUrl(modelData.artwork)
+                    onPointerSelected: gamesRow.currentIndex = index
+                    onActivated: root.openApp(modelData)
+                    onMenuRequested: root.openGameActions(modelData, gameTile)
+                }
+            }
+        }
     }
 
     // Darkens the area behind the nav bar once Home is scrolled past the hero top
@@ -1450,7 +1574,7 @@ FocusScope {
                 }
             }
 
-            // Main nav pill: Search, Home, Live, Apps
+            // Main navigation and global search
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 width: mainTabs.implicitWidth + 12 * root.u
@@ -1485,16 +1609,26 @@ FocusScope {
                         text: i18n("Live")
                         selected: root.currentPage === 1
                         KeyNavigation.left: tabHome
-                        KeyNavigation.right: tabApps
+                        KeyNavigation.right: tabGames
                         Keys.onDownPressed: root.focusPage()
                         onActiveFocusChanged: if (activeFocus) root.currentPage = 1
                         onActivated: root.openPage(1)
                     }
                     GtvTab {
+                        id: tabGames
+                        text: i18n("Games")
+                        selected: root.currentPage === 5
+                        KeyNavigation.left: tabLive
+                        KeyNavigation.right: tabApps
+                        Keys.onDownPressed: root.focusPage()
+                        onActiveFocusChanged: if (activeFocus) root.currentPage = 5
+                        onActivated: root.openPage(5)
+                    }
+                    GtvTab {
                         id: tabApps
                         text: i18n("Apps")
                         selected: root.currentPage === 2
-                        KeyNavigation.left: tabLive
+                        KeyNavigation.left: tabGames
                         KeyNavigation.right: tabWatchlist
                         Keys.onDownPressed: root.focusPage()
                         onActiveFocusChanged: if (activeFocus) root.currentPage = 2

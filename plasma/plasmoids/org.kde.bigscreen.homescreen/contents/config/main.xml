@@ -40,5 +40,6 @@
     <entry name="hiddenApps" type="String">
         <default>[]</default>
     </entry>
+    <entry name="games" type="String"><default>{}</default></entry>
 </group>
 </kcfg>

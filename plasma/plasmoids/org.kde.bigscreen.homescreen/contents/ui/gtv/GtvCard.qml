@@ -14,6 +14,7 @@ GtvAppTile {
     id: card
 
     property string text
+    property url artworkSource
     property string subtitle
     property var iconSource            // icon name string or QIcon
     property real cardWidth: 280 * u
@@ -79,10 +80,23 @@ GtvAppTile {
 
         Kirigami.Icon {
             id: cardIcon
+            visible: !artwork.visible
             anchors.centerIn: parent
             width: Math.round(Math.min(parent.height, parent.width) * 0.55)
             height: width
             source: card.iconSource ?? ""
+        }
+
+        Image {
+            id: artwork
+            anchors.fill: parent
+            anchors.margins: 4 * card.u
+            source: card.artworkSource
+            asynchronous: true
+            visible: status === Image.Ready
+            fillMode: Image.PreserveAspectFit
+            sourceSize.width: Math.round(card.cardWidth * 2)
+            sourceSize.height: Math.round(card.cardHeight * 2)
         }
 
         // Glass: top sheen fading down the tile ...

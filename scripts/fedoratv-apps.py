@@ -17,6 +17,7 @@ The homescreen applies the media whitelist (catalog.js) to this list.
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -48,6 +49,21 @@ def parse(path):
     return entry
 
 
+def local_artwork(desktop_id):
+    override = DATA / "fedoratv/game-art" / f"{desktop_id.removesuffix('.desktop')}.jpg"
+    if override.is_file():
+        return str(override)
+    shortcut = re.fullmatch(r"steam_app_([0-9]+)\.desktop", desktop_id)
+    if shortcut:
+        app_id = shortcut[1]
+        for steam in (DATA / "Steam", HOME / ".var/app/com.valvesoftware.Steam/.local/share/Steam"):
+            cache = steam / "appcache/librarycache"
+            for image in (cache / app_id / "header.jpg", cache / f"{app_id}_header.jpg"):
+                if image.is_file():
+                    return str(image)
+    return ""
+
+
 def main():
     apps = {}
     for d in DIRS:
@@ -71,6 +87,7 @@ def main():
                 "path": str(f.resolve()),
                 "name": e["Name"],
                 "icon": e.get("Icon", ""),
+                "artwork": local_artwork(did),
                 "categories": [c for c in e.get("Categories", "").split(";") if c],
                 "takesUri": any(code in ex for code in ("%u", "%U")),
                 "takesUrl": any(code in ex for code in ("%u", "%U", "%f", "%F")),

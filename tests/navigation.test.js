@@ -78,7 +78,7 @@ test("the existing app menu handles repeat, Back and Add/Remove without launchin
     const target = { visible: true, enabled: true, forceActiveFocus() { focusCount++; } };
     const popup = { open() { this.opened = true; }, close() { this.opened = false; } };
     const scope = {
-        Qt, Plasmoid: { configuration }, curatedApps: [], actionsPopup: popup,
+        Qt, Plasmoid: { configuration }, curatedApps: [], gameLibrary: [], actionsPopup: popup,
         get yourApps() { return JSON.parse(configuration.pinnedApps).includes(app.id) ? [app] : []; },
         get pinnedIds() { return JSON.parse(configuration.pinnedApps); },
         get hiddenKeys() { return JSON.parse(configuration.hiddenApps); },
@@ -100,7 +100,7 @@ test("the existing app menu handles repeat, Back and Add/Remove without launchin
         vm.createContext({ get returnTo() { return popup.returnTo; }, set returnTo(item) { popup.returnTo = item; } }));
 
     scope.openAppActions(app, target);
-    assert.deepEqual(Array.from(popup.actions, action => action.text), ["Open Example", "Add to Your apps"]);
+    assert.deepEqual(Array.from(popup.actions, action => action.text), ["Open Example", "Add to Your apps", "Add to Games"]);
     press({ key: Qt.Key_Return, isAutoRepeat: true });
     assert.equal(popup.opened, true);
     const down = { key: Qt.Key_Down, accepted: true };
@@ -136,7 +136,7 @@ test("every top bar button dispatches its own destination", () => {
         }
     });
     const destinations = {
-        tabSearch: "search", tabHome: 0, tabLive: 1, tabApps: 2,
+        tabSearch: "search", tabHome: 0, tabLive: 1, tabGames: 5, tabApps: 2,
         tabWatchlist: 4, tabHomeControl: "kcm_mediacenter_kdeconnect", tabSettings: 3, weatherChip: "weather"
     };
     for (const [id, destination] of Object.entries(destinations)) {
@@ -155,5 +155,5 @@ test("every top bar button dispatches its own destination", () => {
         assert.equal(focused, true);
         assert.equal(routes.at(-1), destination);
     }
-    assert.equal(routes.length, 8);
+    assert.equal(routes.length, 9);
 });
