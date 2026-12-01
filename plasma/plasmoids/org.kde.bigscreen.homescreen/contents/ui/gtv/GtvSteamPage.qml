@@ -22,7 +22,7 @@ FocusScope {
         return candidates.find(row => row.hoverIndex >= 0)
             || candidates.find(row => row.activeFocus) || null;
     }
-    readonly property var selected: previewRow?.model[previewRow.previewIndex] || null
+    readonly property var selected: previewRow?.model?.[previewRow.previewIndex] || null
     readonly property var featured: rows[0]?.items[0] || commands[0] || null
     readonly property var artworkTarget: visible ? selected || featured : null
     onRowsChanged: {
@@ -51,7 +51,7 @@ FocusScope {
 
     function focusGame(id) {
         for (const row of sections.slice(3)) {
-            const index = row.model.findIndex(app => app.id === id);
+            const index = row.model?.findIndex(app => app.id === id) ?? -1;
             if (index >= 0 && row.visible) {
                 row.currentIndex = index;
                 row.forceActiveFocus();
@@ -94,6 +94,7 @@ FocusScope {
             cardWidth: page.host.cardW
             cardHeight: page.host.cardH
             glass: true
+            dynamicColors: false
             menuOnHold: !modelData.run
             text: modelData.name
             subtitle: modelData.installed ? i18n("Installed") : ""
@@ -130,9 +131,10 @@ FocusScope {
         height: Math.min(page.host.heroH, parent.height * 0.64)
         sideMargin: page.host.sideMargin
         overlap: 0
+        dynamicColors: false
         showPreviewTextImmediately: true
         items: page.featured ? [page.heroItem(page.featured)] : []
-        previewItems: page.previewRow ? page.previewRow.model.map(app => page.heroItem(app)) : []
+        previewItems: page.previewRow?.model?.map(app => page.heroItem(app)) || []
         previewIndex: page.previewRow?.previewIndex ?? -1
         onLaunchRequested: item => page.host.activateGame(item.app, hero)
         onMenuRequested: item => page.host.openGameActions(item.app, hero)

@@ -205,11 +205,17 @@ FocusScope {
     property string artSource: ""
 
     // Colour of the artwork (or app icon): tints the no-artwork wash and the page glow
-    Kirigami.ImageColors {
-        id: artColors
-        source: hero.artSource ? hero.artSource : (hero.current ? hero.current.icon : "")
+    // Steam uses the theme accent and never starts an ImageColors worker.
+    property bool dynamicColors: true
+    Loader {
+        id: colors
+        objectName: "colorExtractor"
+        active: hero.dynamicColors
+        sourceComponent: Kirigami.ImageColors {
+            source: hero.artSource ? hero.artSource : (hero.current ? hero.current.icon : "")
+        }
     }
-    readonly property color accent: artColors.dominant.a > 0 ? artColors.dominant : "#3c4a5f"
+    readonly property color accent: colors.item?.dominant.a > 0 ? colors.item.dominant : "#3c4a5f"
 
     // ---- Background: accent wash, visible when there is no artwork ---------
     Rectangle {
@@ -304,7 +310,7 @@ FocusScope {
             commitArtwork(request, request.source);
         } else if (layer.status === Image.Error) {
             loading = -1;
-            if ((request.preview || showPreviewTextImmediately) && request.item.card && request.item.card !== request.source) {
+            if ((request.preview || showPreviewTextImmediately) && request.item?.card && request.item.card !== request.source) {
                 requestArtwork(request.item, request.preview, request.duration, true);
             } else {
                 displayed = -1;

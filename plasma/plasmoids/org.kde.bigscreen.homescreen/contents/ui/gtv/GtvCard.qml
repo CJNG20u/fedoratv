@@ -37,11 +37,17 @@ GtvAppTile {
     z: focused ? 10 : 0
     activeFocusOnTab: true
 
-    Kirigami.ImageColors {
-        id: iconColors
-        source: card.iconSource ?? ""
+    // Steam uses the theme accent and never starts an ImageColors worker.
+    property bool dynamicColors: true
+    Loader {
+        id: colors
+        objectName: "colorExtractor"
+        active: card.dynamicColors
+        sourceComponent: Kirigami.ImageColors {
+            source: card.iconSource ?? ""
+        }
     }
-    readonly property color accent: iconColors.dominant.a > 0 ? iconColors.dominant : "#3c4043"
+    readonly property color accent: colors.item?.dominant.a > 0 ? colors.item.dominant : "#3c4043"
 
     Kirigami.ShadowedRectangle {
         id: tile

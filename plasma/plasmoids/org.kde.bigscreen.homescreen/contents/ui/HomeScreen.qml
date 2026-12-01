@@ -67,7 +67,13 @@ FocusScope {
 
     // Stack order also indexes the page focus and navigation targets.
     property int currentPage: 0
-    onCurrentPageChanged: if (currentPage === 5) refreshSteam(false)
+    onCurrentPageChanged: {
+        if (currentPage === 5) {
+            refreshSteam(false);
+        } else {
+            steamArtworkNext = null;
+        }
+    }
     property Item lastFocus: null
     property real zoomScale: 1
 
@@ -1546,6 +1552,7 @@ FocusScope {
             iconSource: modelData.icon
             artworkSource: modelData.dashboard ? (root.fileUrl(modelData.artwork)
                 || root.steamMetadata[modelData.id]?.card || Games.artwork(modelData, "card")) : ""
+            dynamicColors: !modelData.dashboard
             menuOnHold: modelData.dashboard || false
             onActivated: modelData.dashboard ? root.activateGame(modelData, searchTile) : root.openApp(modelData)
             onMenuRequested: modelData.dashboard ? root.openGameActions(modelData, searchTile)
@@ -1977,8 +1984,9 @@ FocusScope {
             }
         }
 
-        GtvSteamPage {
+        GtvSteamLoader {
             id: gamesPage
+            active: root.currentPage === 5
             host: root
             rows: root.steamDashboard.rows
             commands: root.steamShortcuts
