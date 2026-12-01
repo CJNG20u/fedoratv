@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 const ui = path.join(__dirname, "../plasma/plasmoids/org.kde.bigscreen.homescreen/contents/ui");
 const catalog = fs.readFileSync(path.join(ui, "gtv/catalog.js"), "utf8").replace(/^\.pragma library$/m, "");
-const Catalog = vm.runInNewContext(catalog + "\n({ titleLink, normaliseId })");
+const Catalog = vm.runInNewContext(catalog + "\n({ titleLink, normaliseId, preferredPlayer })");
 const xflowlab = { key: "xflowlab", storageId: "io.github.cjng20u.xflowlab.desktop" };
 
 test("xFlowLab selects IMDb first and supports TMDB for both media types", () => {
@@ -63,7 +63,7 @@ function launcher() {
     };
     const scope = {
         Catalog,
-        defaultPlayer: xflowlab,
+        titlePlayer: () => xflowlab,
         pendingTitleLaunch: null,
         titleLaunchReturnFocus: null,
         lastFocus: { visible: true, forceActiveFocus() { restoredFocus++; } },
@@ -183,4 +183,17 @@ test("dispatch failure and activation timeout clear the overlay and allow anothe
     launch.scope.activate({ kind: "app", app: xflowlab });
     assert.equal(launch.commands.length, 2);
     assert.deepEqual(launch.ordinaryLaunches, [[xflowlab, ""], [xflowlab]]);
+});
+
+test("desktop adapters use verified title formats and fall back when unavailable", () => {
+    const stremio = { key: "stremio", path: "stremio.desktop", takesUri: true };
+    const nuvio = { key: "nuvio", path: "nuvio.desktop", takesUri: true };
+    assert.equal(Catalog.titleLink(stremio, { type: "movie", imdbId: "tt0133093" }),
+        "stremio:///detail/movie/tt0133093/tt0133093");
+    assert.equal(Catalog.titleLink(nuvio, { type: "tv", tmdbId: 1399 }),
+        "nuvio://meta?type=series&id=tmdb%3A1399");
+    assert.equal(Catalog.titleLink({ ...nuvio, takesUri: false }, { type: "movie", imdbId: "tt0133093" }), "");
+    assert.equal(Catalog.preferredPlayer([xflowlab, stremio], "stremio"), stremio);
+    assert.equal(Catalog.preferredPlayer([xflowlab, stremio], "nuvio"), xflowlab);
+    assert.equal(Catalog.preferredPlayer([], "automatic"), null);
 });

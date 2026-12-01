@@ -150,6 +150,10 @@ Settings live in KConfig (`~/.config/fedoratvrc` and the plasmoid config); feeds
 
 Run the feed and launcher logic tests with `python3 -m unittest discover -s tests` and `node --test tests/*.test.js`. Run the Qt input tests with `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -input tests/qml` with Qt Quick Test and Kirigami installed. On a Plasma Bigscreen development system, also run `scripts/validate.sh plasma/plasmoids/org.kde.bigscreen.homescreen`.
 
+### Streaming players
+
+Choose **Movie player** and **Series player** under Settings, or leave either on **Automatic** to use the first installed player. A title's menu still offers the other detected players. xFlowLab uses the system URI handler. Stremio and Nuvio use their desktop launchers when those launchers accept URIs. Unsupported links fall back to opening the application.
+
 ### xFlowLab launch verification
 
 For linked titles, Fedora TV sends the selected URI through the system handler. It uses Plasma's task model to request activation of the matching window and clears the homescreen loading indicator when that window is active and unminimized. Home, Back, dispatch failure, or an eight-second timeout also clear the indicator and restore navigation. A valid link that fails to dispatch leaves the user on Fedora TV so they can retry the same title.

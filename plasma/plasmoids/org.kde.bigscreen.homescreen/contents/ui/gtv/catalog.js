@@ -47,25 +47,53 @@ var curated = [
 // installed app from this list. No browser fallback.
 var players = ["xflowlab", "xcinema", "stremio", "nuvio", "plex", "jellyfin", "kodi", "youtube"];
 
-function titleLink(app, item) {
-    if (app.key === "stremio" && app.path && /^stremio:\/\/\/detail\//.test(item.deeplink || "")) {
-        return item.deeplink;
-    }
-    if (app.key !== "xflowlab") {
-        return "";
-    }
+function titleMetadata(item) {
     const type = item.type === "tv" ? "series" : item.type;
     if (type !== "movie" && type !== "series") {
-        return "";
+        return null;
     }
-    const base = "xflowlab://" + type + "/";
     const imdb = [item.imdbId, item.id].find(id => typeof id === "string" && /^tt[0-9]+$/.test(id));
-    if (imdb) {
-        return base + imdb;
-    }
     const tmdb = item.tmdbId;
-    return (typeof tmdb === "string" || Number.isSafeInteger(tmdb)) && /^[1-9][0-9]*$/.test(tmdb)
-        ? base + "tmdb/" + tmdb : "";
+    return {
+        type: type,
+        imdb: imdb || "",
+        tmdb: (typeof tmdb === "string" || Number.isSafeInteger(tmdb)) && /^[1-9][0-9]*$/.test(tmdb)
+            ? String(tmdb) : ""
+    };
+}
+
+const titleAdapters = {
+    xflowlab: function(app, meta) {
+        const id = meta.imdb || (meta.tmdb ? "tmdb/" + meta.tmdb : "");
+        return id ? "xflowlab://" + meta.type + "/" + id : "";
+    },
+    stremio: function(app, meta, item) {
+        if (!app.path || app.takesUri === false) {
+            return "";
+        }
+        const cached = item.deeplink || "";
+        if (cached.startsWith("stremio:///detail/" + meta.type + "/")
+                && /^stremio:\/\/\/detail\/(movie|series)\/[A-Za-z0-9_.:%-]+(?:\/[A-Za-z0-9_.:%-]+)?$/.test(cached)) {
+            return cached;
+        }
+        const id = meta.imdb;
+        return id ? "stremio:///detail/" + meta.type + "/" + id + (meta.type === "movie" ? "/" + id : "") : "";
+    },
+    nuvio: function(app, meta) {
+        const id = meta.imdb || (meta.tmdb ? "tmdb:" + meta.tmdb : "");
+        return app.path && app.takesUri && id
+            ? "nuvio://meta?type=" + meta.type + "&id=" + encodeURIComponent(id) : "";
+    }
+};
+
+function titleLink(app, item) {
+    const meta = titleMetadata(item);
+    const adapter = Object.prototype.hasOwnProperty.call(titleAdapters, app.key) ? titleAdapters[app.key] : null;
+    return meta && adapter ? adapter(app, meta, item) : "";
+}
+
+function preferredPlayer(apps, key) {
+    return apps.find(app => app.key === key) || apps[0] || null;
 }
 
 // Never shown on Home even if a token matches (e.g. a browser named "...YouTube...").

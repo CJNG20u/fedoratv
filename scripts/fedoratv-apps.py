@@ -10,7 +10,7 @@ entries override system ones with the same desktop id):
     /var/lib/flatpak/exports/share/applications
     /usr/local/share/applications
     /usr/share/applications
-Prints one JSON array: [{ id, path, name, icon, categories, takesUrl }].
+Prints one JSON array: [{ id, path, name, icon, categories, takesUri, takesUrl }].
 Entries that are hidden (NoDisplay/Hidden) or not Type=Application are skipped.
 The homescreen applies the media whitelist (catalog.js) to this list.
 """
@@ -72,6 +72,7 @@ def main():
                 "name": e["Name"],
                 "icon": e.get("Icon", ""),
                 "categories": [c for c in e.get("Categories", "").split(";") if c],
+                "takesUri": any(code in ex for code in ("%u", "%U")),
                 "takesUrl": any(code in ex for code in ("%u", "%U", "%f", "%F")),
             }
     json.dump([a for a in apps.values() if a], sys.stdout, ensure_ascii=False)

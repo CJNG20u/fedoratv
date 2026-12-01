@@ -324,7 +324,7 @@ FocusScope {
         try {
             const list = JSON.parse(text).map(x => Object.assign(Catalog.describe({
                 name: x.name, icon: x.icon, comment: "", storageId: x.id, categories: x.categories
-            }), { path: x.path, takesUrl: x.takesUrl }));
+            }), { path: x.path, takesUrl: x.takesUrl, takesUri: x.takesUri }));
             scannedApps = list.filter(a => !a.denied);
         } catch (err) {
             console.warn("fedoratv: app scan failed:", err);
@@ -347,13 +347,14 @@ FocusScope {
         const byId = {};
         const out = [];
         for (const a of collect(allInst)) {
-            byId[a.id] = Object.assign({}, a, { path: "", takesUrl: false, scanOnly: false });
+            byId[a.id] = Object.assign({}, a, { path: "", takesUrl: false, takesUri: false, scanOnly: false });
             out.push(byId[a.id]);
         }
         for (const s of scannedApps) {
             if (byId[s.id]) {
                 byId[s.id].path = s.path;
                 byId[s.id].takesUrl = s.takesUrl;
+                byId[s.id].takesUri = s.takesUri;
             } else {
                 const e = Object.assign({}, s, { scanOnly: true });
                 byId[s.id] = e;
@@ -447,8 +448,28 @@ FocusScope {
 
     // Where "Top picks" / hero titles open (Catalog.players order)
     readonly property var playerApps: Catalog.players.map(k => appByKey(k)).filter(a => a)
-    readonly property var defaultPlayer: playerApps.length > 0 ? playerApps[0] : null
-    readonly property string badgeIcon: defaultPlayer ? defaultPlayer.icon : ""
+    readonly property var defaultPlayer: Catalog.preferredPlayer(playerApps, Plasmoid.configuration.moviePlayer)
+    function titlePlayer(item) {
+        return item.type === "series" || item.type === "tv"
+            ? Catalog.preferredPlayer(playerApps, Plasmoid.configuration.seriesPlayer) : defaultPlayer;
+    }
+
+    function chooseSetting(title, options, key, returnTo) {
+        actionsPopup.item = { title: title };
+        actionsPopup.actions = options.map(option => ({
+            text: option.name,
+            icon: (Plasmoid.configuration[key] === option.key) ? "dialog-ok-apply" : option.icon,
+            run: () => { Plasmoid.configuration[key] = option.key; }
+        }));
+        actionsPopup.returnTo = returnTo;
+        actionsPopup.open();
+    }
+
+    function chooseTitlePlayer(movie, returnTo) {
+        chooseSetting(movie ? i18n("Movie player") : i18n("Series player"),
+            [{ key: "automatic", name: i18n("Automatic"), icon: "view-refresh" }].concat(playerApps),
+            movie ? "moviePlayer" : "seriesPlayer", returnTo);
+    }
     // Where YouTube videos open: FreeTube, else a YouTube app (never a browser)
     readonly property var videoApps: ["freetube", "youtube"].map(k => appByKey(k)).filter(a => a && a.path)
     readonly property var videoApp: videoApps.length > 0 ? videoApps[0] : null
@@ -567,9 +588,8 @@ FocusScope {
             playTitle(item, returnTo);
         }
     }
-    // A title opens in the first installed streaming app.
     function playTitle(item, returnTo) {
-        const p = defaultPlayer;
+        const p = titlePlayer(item);
         if (!p) {
             openActions(item, returnTo);
         } else {
@@ -875,7 +895,7 @@ FocusScope {
             cardWidth: root.posterW
             title: modelData.title
             artSource: modelData.card
-            badgeIcon: root.badgeIcon
+            badgeIcon: root.titlePlayer(modelData)?.icon ?? ""
             onActivated: root.playTitle(modelData, poster)
             onMenuRequested: root.openActions(modelData, poster)
         }
@@ -1174,8 +1194,15 @@ FocusScope {
                     text: modelData.label
                     subtitle: modelData.action === "weather" ? weatherChip.city + "  ·  °" + weatherChip.unit : ""
                     iconSource: modelData.icon
-                    onActivated: modelData.action === "weather" ? root.openWeatherPicker(settingCard)
-                                                                : root.runAction(modelData.action)
+                    onActivated: {
+                        if (modelData.action === "weather") {
+                            root.openWeatherPicker(settingCard);
+                        } else if (modelData.action === "moviePlayer" || modelData.action === "seriesPlayer") {
+                            root.chooseTitlePlayer(modelData.action === "moviePlayer", settingCard);
+                        } else {
+                            root.runAction(modelData.action);
+                        }
+                    }
                 }
             }
 
@@ -1203,6 +1230,8 @@ FocusScope {
                         cardHeight: root.cardH
                         delegate: actionCard
                         model: [
+                            { label: i18n("Movie player"), icon: "video-x-generic", action: "moviePlayer" },
+                            { label: i18n("Series player"), icon: "video-x-generic", action: "seriesPlayer" },
                             { label: i18n("Weather"),       icon: "weather-few-clouds",             action: "weather" },
                             { label: i18n("Wi-Fi"),         icon: "network-wireless",               action: "kcm_mediacenter_wifi" },
                             { label: i18n("Bluetooth"),     icon: "preferences-system-bluetooth",   action: "kcm_mediacenter_bluetooth" },
