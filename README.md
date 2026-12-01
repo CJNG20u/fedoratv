@@ -10,7 +10,7 @@
 
 fedoratv replaces the KDE Plasma Bigscreen homescreen on Fedora with a Google TV-style one: full-bleed artwork, live movie, series and YouTube rows, your media apps and the weather, all driven with a TV remote. It installs into your home directory with one command. No API keys or accounts required for the default experience. Optional personalized YouTube recommendations and music server integration can be configured from the homescreen.
 
-<img width="1890" height="1051" alt="fedoratv homescreen" src="https://github.com/user-attachments/assets/274d3840-8345-49ab-b714-0a8b56dda7a0" />
+<img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/bdc76525-e560-4b84-b6cc-fea92e2f0193" />
 
 
 ## Why fedoratv?
