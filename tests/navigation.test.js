@@ -136,7 +136,7 @@ test("every top bar button dispatches its own destination", () => {
         }
     });
     const destinations = {
-        tabSearch: "search", tabHome: 0, tabLive: 1, tabGames: 5, tabApps: 2,
+        tabSearch: "search", tabHome: 0, tabLive: 1, tabGames: 5, tabMusic: 6, tabApps: 2,
         tabWatchlist: 4, tabHomeControl: "kcm_mediacenter_kdeconnect", tabSettings: 3, weatherChip: "weather"
     };
     for (const [id, destination] of Object.entries(destinations)) {
@@ -155,5 +155,20 @@ test("every top bar button dispatches its own destination", () => {
         assert.equal(focused, true);
         assert.equal(routes.at(-1), destination);
     }
-    assert.equal(routes.length, 9);
+    assert.equal(routes.length, 10);
+});
+
+test("focus restoration uses the current page when its previous tile disappears", () => {
+    let restored = "";
+    const currentPage = 5;
+    const scope = {
+        currentPage, pendingTitleLaunch: false, lastFocus: { visible: false },
+        gamesPage: { focusFirst() { restored = "games"; return true; } },
+        homePage: {}, livePage: {}, appsPage: {}, settingsPage: {}, watchlistPage: {}, musicPage: {},
+        Bigscreen: { NavigationSoundEffects: { playMovingSound() {} } }
+    };
+    const context = vm.createContext(scope);
+    vm.runInContext(functionSource(home, "restoreFocus") + "\n" + functionSource(home, "focusPage"), context);
+    scope.restoreFocus();
+    assert.equal(restored, "games");
 });

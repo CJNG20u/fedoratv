@@ -22,7 +22,7 @@ fedoratv replaces the KDE Plasma Bigscreen homescreen on Fedora with a Google TV
 
 ## Features
 
-- **Google TV layout** — An edge-to-edge hero across the top of the screen with real backdrops, title logos and gradient scrims. A pill navigation bar (Home · Live · Games · Apps), a "Top picks for you" poster row, a circular "Your apps" row and 10-foot focus rings.
+- **Google TV layout** — An edge-to-edge hero across the top of the screen with real backdrops, title logos and gradient scrims. A pill navigation bar (Home · Live · Games · Music · Apps), a "Top picks for you" poster row, a circular "Your apps" row and 10-foot focus rings.
 - **Live feeds, zero setup** — Top movies and series from Stremio's Cinemeta for the hero and Top picks. Your installed Stremio / Nuvio / xFlowLab add-on catalogs become rows. **Trending on YouTube** comes from public Piped/Invidious APIs with an RSS fallback and opens in FreeTube.
 - **Open a recommended title directly** — The hero, Top picks, and add-on title rows open in the first installed app in the media catalog's player order. Use Menu on a title to choose a different installed player. xFlowLab opens the movie or series through its registered `xflowlab://` handler, using the IMDb ID when available and the TMDB ID otherwise. If the title has no usable link or the system cannot open it, Fedora TV launches xFlowLab normally. Stremio supports [title detail links](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/api/responses/meta.links.md). Your apps opens applications normally.
 - **Automatic media-app detection** — Scans regular apps, Flatpaks (user and system) and whitelisted AppImages. Any app whose launcher says it's for video, audio, TV or music lands on Home; editors, recorders, mixers, settings and web browsers stay in the Apps tab. Favourites like Stremio, Nuvio, xStreamLab and Kodi always come first.
@@ -124,6 +124,29 @@ Press OK in Search Games to use the on-screen keyboard. Cards use installed icon
 cached Steam headers when available, or a local JPEG at
 `~/.local/share/fedoratv/game-art/<desktop-id-without-.desktop>.jpg`.
 Fedora TV saves your library and its order with the homescreen settings.
+
+## Music
+
+Open Music and choose **Connect music server**. Enter the HTTPS base URL,
+username and password for a Navidrome or other Subsonic-compatible server
+that supports token authentication and the relevant library endpoints, then
+choose **Test connection** and **Save**. Press OK in a field for the remote
+keyboard and use **Layout** to switch between lowercase, uppercase and symbols.
+Use the final server URL with a trusted TLS certificate. Use **Disconnect /
+Reset** to clear the session and remove saved credentials from an unlocked
+Secret Service collection.
+
+Music needs Fedora's optional `qt6-qtmultimedia` package for playback and
+`python3-gobject` for MPRIS and Secret Service. If a compatible Secret Service
+collection is already unlocked, Save stores the connection there. Otherwise
+Save applies to the current session. Music never asks to unlock a wallet.
+
+Browse recent, new and frequently played albums, favorites, albums, artists,
+songs or playlists, or search the server. Selecting a song queues the loaded
+songs in that view. Choose **Queue** to select another track or **Now playing**
+for fullscreen playback controls. Audio continues when you switch tabs.
+Seeking depends on the server's byte-range support and installed codecs.
+The Songs view uses the server's empty-query search support.
 
 ## Customizing
 

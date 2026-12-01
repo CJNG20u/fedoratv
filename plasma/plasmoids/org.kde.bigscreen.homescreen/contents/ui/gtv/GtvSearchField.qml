@@ -8,6 +8,7 @@ import org.kde.bigscreen as Bigscreen
 
 QQC2.TextField {
     id: field
+    property bool extendedKeyboard: false
     readonly property alias keyboardOpen: keyboard.opened
     signal navigateUp()
     signal navigateDown()
@@ -26,6 +27,12 @@ QQC2.TextField {
     }
 
     QQC2.Popup {
+        property int layout: 0
+        readonly property var alphabets: [
+            "abcdefghijklmnopqrstuvwxyz0123456789",
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+            "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+        ]
         id: keyboard
         parent: QQC2.Overlay.overlay
         anchors.centerIn: parent
@@ -33,6 +40,7 @@ QQC2.TextField {
         focus: true
         closePolicy: QQC2.Popup.CloseOnEscape | QQC2.Popup.CloseOnPressOutside
         onOpened: {
+            layout = 0;
             keys.currentIndex = 0;
             keys.forceActiveFocus();
         }
@@ -44,31 +52,36 @@ QQC2.TextField {
         contentItem: Column {
             QQC2.Label {
                 width: keys.width
-                text: field.text || field.placeholderText
+                text: field.displayText || field.placeholderText
                 elide: Text.ElideLeft
                 padding: 10
             }
             GridView {
                 id: keys
                 width: 10 * cellWidth
-                height: 4 * cellHeight
+                height: Math.ceil(count / 10) * cellHeight
                 cellWidth: 58
                 cellHeight: 51
                 interactive: false
                 keyNavigationEnabled: true
-                model: "abcdefghijklmnopqrstuvwxyz0123456789".split("").concat(
-                    [i18n("Space"), i18n("Delete"), i18n("Clear"), i18n("Done")])
+                readonly property var characters: keyboard.alphabets[keyboard.layout].split("")
+                model: characters.concat([i18n("Space"), i18n("Delete"), i18n("Clear"), i18n("Done")],
+                    field.extendedKeyboard ? [i18n("Layout")] : [])
                 function applyKey(index) {
-                    if (index < 36) {
+                    const action = index - characters.length;
+                    if (action < 0) {
                         field.insert(field.cursorPosition, String(model[index]));
-                    } else if (index === 36) {
+                    } else if (action === 0) {
                         field.insert(field.cursorPosition, " ");
-                    } else if (index === 37) {
+                    } else if (action === 1) {
                         field.remove(Math.max(0, field.cursorPosition - 1), field.cursorPosition);
-                    } else if (index === 38) {
+                    } else if (action === 2) {
                         field.clear();
-                    } else {
+                    } else if (action === 3) {
                         keyboard.close();
+                    } else {
+                        keyboard.layout = (keyboard.layout + 1) % keyboard.alphabets.length;
+                        keys.currentIndex = keys.count - 1;
                     }
                 }
                 Keys.onPressed: event => {
@@ -86,6 +99,7 @@ QQC2.TextField {
                     height: keys.cellHeight
                     text: modelData
                     highlighted: keys.currentIndex === index
+                    onPressed: keys.currentIndex = index
                     focusPolicy: Qt.NoFocus
                     onClicked: keys.applyKey(index)
                 }

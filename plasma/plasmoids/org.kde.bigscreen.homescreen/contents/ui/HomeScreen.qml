@@ -117,6 +117,7 @@ FocusScope {
     // ---- Back key: content -> nav bar -> Home tab -> home overlay ----------
     Bigscreen.BackHandler.enabled: !titleLaunchOverlay.visible && !tabHome.activeFocus
         && !actionsPopup.opened && !weatherDialog.opened && !youtubeDialog.opened && !gameSearch.keyboardOpen
+        && !musicPage.dialogOpen
     Bigscreen.BackHandler.onActivated: {
         Bigscreen.NavigationRumble.playNavigationRumble();
         if (root.tabBarHasFocus()) {
@@ -139,7 +140,7 @@ FocusScope {
     }
 
     function tabForPage(page) {
-        return [tabHome, tabLive, tabApps, tabSettings, tabWatchlist, tabGames][page];
+        return [tabHome, tabLive, tabApps, tabSettings, tabWatchlist, tabGames, tabMusic][page];
     }
 
     function tabBarHasFocus() {
@@ -152,7 +153,7 @@ FocusScope {
     }
 
     function focusPage() {
-        const page = [homePage, livePage, appsPage, settingsPage, watchlistPage, gamesPage][currentPage];
+        const page = [homePage, livePage, appsPage, settingsPage, watchlistPage, gamesPage, musicPage][currentPage];
         if (page.focusFirst()) {
             Bigscreen.NavigationSoundEffects.playMovingSound();
             return true;
@@ -1509,6 +1510,15 @@ FocusScope {
                 }
             }
         }
+
+        GtvMusicPage {
+            id: musicPage
+            sideMargin: root.sideMargin
+            contentTop: root.contentTop
+            onNavigateUp: root.focusTabBar()
+            onStartBridge: root.run('python3 -I "${XDG_DATA_HOME:-$HOME/.local/share}/fedoratv/scripts/fedoratv-music.py"',
+                (code, output) => musicPage.bridgeStarted(code === 0 ? output.trim() : ""))
+        }
     }
 
     // Darkens the area behind the nav bar once Home is scrolled past the hero top
@@ -1619,16 +1629,26 @@ FocusScope {
                         text: i18n("Games")
                         selected: root.currentPage === 5
                         KeyNavigation.left: tabLive
-                        KeyNavigation.right: tabApps
+                        KeyNavigation.right: tabMusic
                         Keys.onDownPressed: root.focusPage()
                         onActiveFocusChanged: if (activeFocus) root.currentPage = 5
                         onActivated: root.openPage(5)
                     }
                     GtvTab {
+                        id: tabMusic
+                        text: i18n("Music")
+                        selected: root.currentPage === 6
+                        KeyNavigation.left: tabGames
+                        KeyNavigation.right: tabApps
+                        Keys.onDownPressed: root.focusPage()
+                        onActiveFocusChanged: if (activeFocus) root.currentPage = 6
+                        onActivated: root.openPage(6)
+                    }
+                    GtvTab {
                         id: tabApps
                         text: i18n("Apps")
                         selected: root.currentPage === 2
-                        KeyNavigation.left: tabGames
+                        KeyNavigation.left: tabMusic
                         KeyNavigation.right: tabWatchlist
                         Keys.onDownPressed: root.focusPage()
                         onActiveFocusChanged: if (activeFocus) root.currentPage = 2
