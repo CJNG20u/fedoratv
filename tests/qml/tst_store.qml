@@ -1,0 +1,196 @@
+// SPDX-FileCopyrightText: 2026 fedoratv contributors
+// SPDX-License-Identifier: MIT
+
+import QtQuick
+import QtQuick.Window
+import QtTest
+import "../../plasma/plasmoids/org.kde.bigscreen.homescreen/contents/ui/gtv" as Gtv
+
+Item {
+    id: scene
+    width: 1000
+    height: 700
+
+    readonly property string appId: "rocks.shy.VacuumTube"
+    readonly property string ref: "app/" + appId + "/x86_64/stable"
+    property var remotes
+    property var installed
+    property var transaction
+    property var requests
+    property var openedApp
+    property int refreshes
+
+    // Plasma injects this into the homescreen context.
+    function i18n(message, value) {
+        return value === undefined ? message : message.arg(value);
+    }
+
+    Gtv.GtvStorePage {
+        id: store
+        anchors.fill: parent
+        sideMargin: 40
+        contentTop: 25
+        cardWidth: 180
+        cardHeight: 100
+        desktopApps: []
+        onRequested: (args, reply) => {
+            switch (args[0]) {
+            case "snapshot":
+                reply({ available: true, flathub: scene.remotes, installed: scene.installed,
+                    catalog: [{ id: scene.appId, name: "VacuumTube", kind: "flatpak", featured: true }] });
+                break;
+            case "details":
+                reply({});
+                break;
+            case "start":
+                scene.requests = scene.requests.concat([args.slice(1)]);
+                scene.transaction = { id: "job", operation: args[1], appId: args[2],
+                    scope: args[3], status: "running", progress: 42, message: "Working" };
+                reply(scene.transaction);
+                break;
+            case "poll":
+                reply(scene.transaction);
+                break;
+            case "cancel":
+                scene.requests = scene.requests.concat([args]);
+                reply({});
+                break;
+            }
+        }
+        onOpenApp: app => scene.openedApp = app
+        onAppsChanged: scene.refreshes++
+    }
+
+    TestCase {
+        name: "Store"
+        when: windowShown
+
+        function init() {
+            scene.remotes = ["user"];
+            scene.installed = [];
+            scene.requests = [];
+            scene.openedApp = null;
+            scene.refreshes = 0;
+            store.job = {};
+            store.refresh();
+            store.focusFirst();
+        }
+
+        function focusCard() {
+            keyClick(Qt.Key_Down);
+            tryVerify(() => scene.Window.window.activeFocusItem?.text === "VacuumTube");
+            return scene.Window.window.activeFocusItem;
+        }
+
+        function focusedAction(text) {
+            tryVerify(() => scene.Window.window.activeFocusItem?.text === text);
+        }
+
+        function finish(status, message) {
+            scene.transaction = Object.assign({}, scene.transaction, { status, message });
+            tryCompare(store, "busy", false, 2000);
+            compare(store.job.message, message);
+        }
+
+        function test_installUpdateOpenAndUninstall() {
+            focusCard();
+            keyClick(Qt.Key_Select);
+            focusedAction("Install");
+            keyClick(Qt.Key_Select);
+            compare(scene.requests[0], ["install", scene.appId, "", ""]);
+            compare(store.job.progress, 42);
+            verify(store.busy);
+
+            scene.installed = [{ id: scene.appId, ref: scene.ref, scope: "user",
+                origin: "flathub", update: true }];
+            finish("completed", "Installed");
+            compare(scene.refreshes, 1);
+            focusedAction("Open");
+            keyClick(Qt.Key_Right);
+            focusedAction("Update");
+            keyClick(Qt.Key_Select);
+            compare(scene.requests[1], ["update", scene.appId, "user", scene.ref]);
+
+            scene.installed = [Object.assign({}, scene.installed[0], { update: false })];
+            finish("completed", "Updated");
+            focusedAction("Close");
+            keyClick(Qt.Key_Left);
+            focusedAction("Uninstall");
+            keyClick(Qt.Key_Select);
+            focusedAction("Keep app");
+            keyClick(Qt.Key_Back);
+            focusedAction("Uninstall");
+            keyClick(Qt.Key_Left);
+            keyClick(Qt.Key_Select);
+            tryVerify(() => !store.dialogOpen);
+            compare(scene.openedApp.ref, scene.ref);
+            focusedAction("VacuumTube");
+
+            keyClick(Qt.Key_Select);
+            keyClick(Qt.Key_Right);
+            keyClick(Qt.Key_Select);
+            focusedAction("Keep app");
+            keyClick(Qt.Key_Right);
+            keyClick(Qt.Key_Select);
+            compare(scene.requests[2], ["uninstall", scene.appId, "user", scene.ref]);
+            scene.installed = [];
+            finish("completed", "Uninstalled");
+            keyClick(Qt.Key_Back);
+            focusedAction("VacuumTube");
+        }
+
+        function test_setupAndCancelThenRetry() {
+            scene.remotes = ["system"];
+            store.refresh();
+            focusCard();
+            keyClick(Qt.Key_Select);
+            keyClick(Qt.Key_Select);
+            focusedAction("Back");
+            keyClick(Qt.Key_Escape);
+            focusedAction("Install");
+            compare(scene.requests.length, 0);
+            keyClick(Qt.Key_Select);
+            keyClick(Qt.Key_Right);
+            focusedAction("Enable and install");
+            keyClick(Qt.Key_Select);
+            compare(scene.requests[0], ["install-with-setup", scene.appId, "", ""]);
+            keyClick(Qt.Key_Right);
+            focusedAction("Cancel transaction");
+            keyClick(Qt.Key_Select);
+            compare(scene.requests[1], ["cancel", "job"]);
+            finish("cancelled", "Cancelled");
+            focusedAction("Retry");
+            keyClick(Qt.Key_Select);
+            compare(scene.requests[2], scene.requests[0]);
+            finish("failed", "No space left");
+            keyClick(Qt.Key_Back);
+            focusedAction("VacuumTube");
+        }
+
+        function test_activation_data() {
+            return [
+                { tag: "OK", key: Qt.Key_Select, pressOnly: true },
+                { tag: "Enter", key: Qt.Key_Enter },
+                { tag: "Return", key: Qt.Key_Return },
+                { tag: "mouse", key: 0 }
+            ];
+        }
+
+        function test_activation(data) {
+            const card = focusCard();
+            if (data.pressOnly) {
+                keyPress(data.key);
+                tryVerify(() => store.dialogOpen, 250);
+                keyRelease(data.key);
+            } else if (data.key) {
+                keyClick(data.key);
+            } else {
+                mouseClick(card, 40, 40);
+            }
+            tryVerify(() => store.dialogOpen);
+            compare(store.selected.id, scene.appId);
+            keyClick(Qt.Key_Escape);
+            tryVerify(() => card.activeFocus);
+        }
+    }
+}

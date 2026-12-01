@@ -226,21 +226,27 @@ def details(app_id, scope="", origin=""):
     return data
 
 
+def setup_flathub(active, named):
+    if "user" in active:
+        return []
+    if "user" in named:
+        raise StoreError("A different or disabled user remote is named flathub. Check Flatpak settings.")
+    return [["remote-add", "--user", "--if-not-exists", "flathub", FLATHUB_REPO]]
+
+
 def plan(operation, app_id="", scope="", ref=""):
     if operation == "setup":
-        active, named = flathub_scopes()
-        if "user" in active:
-            return []
-        if "user" in named:
-            raise StoreError("A different or disabled user remote is named flathub. Check Flatpak settings.")
-        return [["remote-add", "--user", "--if-not-exists", "flathub", FLATHUB_REPO]]
-    if operation == "install":
+        return setup_flathub(*flathub_scopes())
+    if operation in ("install", "install-with-setup"):
         item = catalog().get(app_id, {})
         if item.get("kind") != "flatpak" or not APP_ID.fullmatch(app_id):
             raise StoreError("This application is unavailable for Flatpak installation.")
-        if "user" not in flathub_scopes()[0]:
+        active, named = flathub_scopes()
+        if operation == "install" and "user" not in active:
             raise StoreError("Enable the user Flathub remote first.")
-        return [["install", "--user", "--noninteractive", "--assumeyes", "flathub", app_id]]
+        return setup_flathub(active, named) + [
+            ["install", "--user", "--noninteractive", "--assumeyes", "flathub", app_id]
+        ]
     if operation == "update-all":
         transactions = []
         for location in SCOPES:

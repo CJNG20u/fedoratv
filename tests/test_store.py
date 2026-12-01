@@ -68,6 +68,21 @@ class StoreTest(unittest.TestCase):
             with self.assertRaisesRegex(store.StoreError, "named flathub"):
                 store.plan("setup")
 
+    def test_first_install_can_enable_user_flathub_with_consent(self):
+        install = ["install", "--user", "--noninteractive", "--assumeyes", "flathub", APP]
+        with patch.object(store, "flathub_scopes", return_value=(["system"], ["system"])):
+            with self.assertRaisesRegex(store.StoreError, "Enable the user Flathub remote first"):
+                store.plan("install", APP)
+            self.assertEqual(store.plan("install-with-setup", APP), [
+                ["remote-add", "--user", "--if-not-exists", "flathub", store.FLATHUB_REPO],
+                install,
+            ])
+        with patch.object(store, "flathub_scopes", return_value=(["user"], ["user"])):
+            self.assertEqual(store.plan("install-with-setup", APP), [install])
+        with patch.object(store, "flathub_scopes", return_value=([], ["user"])):
+            with self.assertRaisesRegex(store.StoreError, "named flathub"):
+                store.plan("install-with-setup", APP)
+
     def test_appstream_screenshots_developer_and_version(self):
         with tempfile.TemporaryDirectory() as directory:
             active = Path(directory) / "appstream/flathub/x86_64/active"

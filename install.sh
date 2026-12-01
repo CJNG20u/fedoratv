@@ -236,6 +236,18 @@ if [ "${FEDORATV_SKIP_SYSTEMD:-0}" != 1 ] && have systemctl; then
     say "Feed refresh timer enabled (hourly)."
 fi
 
+# Flathub is optional. First-time interactive setup can enable it for this account.
+if [ ! -e "$MARKER" ] && [ "$INTERACTIVE" = 1 ] && have flatpak \
+   && user_remotes=$(flatpak remotes --user --show-disabled --columns=name) \
+   && ! grep -qx flathub <<< "$user_remotes" \
+   && confirm "Enable Flathub for your account so the Store can install apps?" n; then
+    if flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo; then
+        say "Flathub enabled for your account."
+    else
+        warn "Flathub setup failed. You can retry from the Store."
+    fi
+fi
+
 printf 'version=%s\ninstalled=%s\nsource=%s\n' "$REF" "$(date -Iseconds)" "$REPO_URL" > "$MARKER"
 
 # ---------------------------------------------------------------- done

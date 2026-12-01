@@ -64,7 +64,8 @@ test("transaction refresh scans the drawer and detects a newly installed preferr
     assert.equal(scope.scannedApps.length, 3);
     const providers = scope.scannedApps.filter(app => catalog.players.includes(app.key));
     assert.equal(catalog.preferredPlayer(providers, "stremio").name, "Stremio");
-    assert.ok(catalog.videoDesktopAdapters.includes(scope.scannedApps[1].key));
+    const videoApps = scope.scannedApps.filter(app => catalog.videoDesktopAdapters.includes(app.key));
+    assert.equal(catalog.preferredPlayer(videoApps, "vacuumtube").name, "VacuumTube");
 });
 
 test("uninstall clears obsolete shortcuts, preserves other apps, and resets an unavailable provider", () => {

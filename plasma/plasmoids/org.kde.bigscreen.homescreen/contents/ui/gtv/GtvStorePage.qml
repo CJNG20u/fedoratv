@@ -30,6 +30,7 @@ FocusScope {
     property bool polling: false
     property string notice: ""
     property var job: ({})
+    readonly property bool userFlathub: snapshot.flathub?.includes("user") ?? false
     readonly property bool busy: !!job.id && !Store.terminal(job)
     property var previousRequest: []
     property string selectedId: ""
@@ -41,6 +42,8 @@ FocusScope {
     property var metadata: ({})
     property int detailRequest: 0
     property Item returnTarget: null
+    property int returnRow: -1
+    property bool confirmFlathub: false
 
     function focusFirst() {
         search.forceActiveFocus();
@@ -60,10 +63,9 @@ FocusScope {
             reading = false;
             notice = result.error || (result.warnings || []).join(" ");
             if (result.catalog) {
-                var removed = job.status === "completed" && job.operation === "uninstall"
-                    && selected?.id === job.appId && selected?.scope === job.scope;
+                var focused = details.opened ? page.Window.window?.activeFocusItem : null;
                 snapshot = result;
-                if (removed && details.opened && !uninstallButton.visible) {
+                if (focused && !focused.visible) {
                     closeButton.forceActiveFocus();
                 }
             }
@@ -101,10 +103,11 @@ FocusScope {
         }
     }
 
-    function showDetails(app, target) {
+    function showDetails(app, target, rowIndex) {
         selectedId = app.uid;
         selectedFallback = app;
         returnTarget = target;
+        returnRow = rowIndex;
         metadata = {};
         screenshot.index = 0;
         details.open();
@@ -115,6 +118,24 @@ FocusScope {
                     metadata = result;
                 }
             });
+        }
+    }
+
+    function restoreCardFocus() {
+        if (!page.visible) {
+            return;
+        }
+        if (returnTarget?.visible) {
+            returnTarget.forceActiveFocus();
+            return;
+        }
+        const row = rows.itemAt(returnRow);
+        const index = row?.model.findIndex(item => item.uid === selectedId) ?? -1;
+        if (row?.visible && index >= 0) {
+            row.currentIndex = index;
+            row.forceActiveFocus();
+        } else {
+            focusFirst();
         }
     }
 
@@ -146,6 +167,7 @@ FocusScope {
         polling = true;
         requested(["poll", job.id], result => {
             polling = false;
+            var wasCancelling = detailCancel.activeFocus || cancelButton.activeFocus;
             if (result.error) {
                 job = { status: "failed", message: result.error };
             } else {
@@ -154,10 +176,12 @@ FocusScope {
             if (Store.terminal(job)) {
                 appsChanged(job);
                 refresh();
-                if (selectedId && details.opened && !primary.visible) {
-                    closeButton.forceActiveFocus();
-                } else if (page.visible && !details.opened && cancelButton.activeFocus) {
-                    refreshButton.forceActiveFocus();
+                if (wasCancelling && job.status === "completed") {
+                    if (details.opened) {
+                        closeButton.forceActiveFocus();
+                    } else if (page.visible) {
+                        refreshButton.forceActiveFocus();
+                    }
                 }
             }
         });
@@ -233,7 +257,7 @@ FocusScope {
         GtvTab {
             id: setupButton
             text: i18n("Enable Flathub")
-            visible: page.snapshot.available && !page.snapshot.flathub.includes("user")
+            visible: page.snapshot.available === true && !page.userFlathub
             KeyNavigation.left: refreshButton
             KeyNavigation.right: updateAll
             Keys.onUpPressed: page.navigateUp()
@@ -281,7 +305,7 @@ FocusScope {
         maximumLineCount: 2
         elide: Text.ElideRight
         color: "#bdc1c6"
-        text: (page.busy || page.job.status === "failed") ? page.job.message : page.notice || page.job.message
+        text: page.job.message || page.notice
             || (page.reading ? i18n("Checking Flatpak…") : page.snapshot.available === false
                 ? i18n("Flatpak is missing. Install the optional flatpak package to manage apps.") : "")
     }
@@ -345,6 +369,7 @@ FocusScope {
                 delegate: GtvRow {
                     id: storeRow
                     required property var modelData
+                    required property int index
                     width: catalogView.width
                     title: modelData.title
                     model: modelData.items
@@ -363,13 +388,12 @@ FocusScope {
                         text: modelData.name
                         subtitle: modelData.summary || ""
                         statusLine: page.badge(modelData) + " · " + page.normalSource(modelData)
-                        menuOnHold: true
                         iconSource: modelData.desktop?.icon || (modelData.kind === "web" ? "internet-web-browser"
                             : modelData.group === "gaming" ? "input-gamepad" : "applications-multimedia")
                         artworkSource: modelData.artwork || ""
                         onPointerSelected: storeRow.currentIndex = index
-                        onActivated: page.showDetails(modelData, tile)
-                        onMenuRequested: page.showDetails(modelData, tile)
+                        onActivated: page.showDetails(modelData, tile, storeRow.index)
+                        onMenuRequested: page.showDetails(modelData, tile, storeRow.index)
                     }
                 }
             }
@@ -395,16 +419,13 @@ FocusScope {
             }
         }
         onClosed: {
-            if (page.returnTarget?.visible && !page.returnTarget.activeFocus) {
-                page.returnTarget.forceActiveFocus();
-            } else if (!page.returnTarget?.visible && page.visible) {
-                page.focusFirst();
-            }
+            page.restoreCardFocus();
             page.returnTarget = null;
         }
 
         contentItem: Column {
             spacing: 10 * page.u
+            Keys.onBackPressed: details.close()
             QQC2.Label {
                 width: parent.width
                 textFormat: Text.PlainText
@@ -454,7 +475,7 @@ FocusScope {
             }
             QQC2.Label {
                 width: parent.width
-                visible: page.busy || ["failed", "cancelled"].includes(page.job.status)
+                visible: !!page.job.message
                 wrapMode: Text.WordWrap
                 maximumLineCount: 2
                 elide: Text.ElideRight
@@ -470,29 +491,49 @@ FocusScope {
                 value: page.job.progress ?? 0
             }
             Grid {
+                id: detailActions
                 columns: 3
+
+                function move(direction) {
+                    const actions = [primary, updateButton, uninstallButton, pinButton,
+                        gameButton, detailCancel, closeButton].filter(action => action.visible && action.enabled);
+                    const index = actions.findIndex(action => action.activeFocus);
+                    const next = index + direction;
+                    if (next >= 0 && next < actions.length) {
+                        actions[next].forceActiveFocus();
+                    } else if (direction === -columns && index < columns && screenshot.visible) {
+                        screenshot.forceActiveFocus();
+                    } else if (direction === columns && next >= actions.length
+                               && index < actions.length - 1) {
+                        actions[actions.length - 1].forceActiveFocus();
+                    }
+                }
+
+                Keys.onLeftPressed: move(-1)
+                Keys.onRightPressed: move(1)
+                Keys.onUpPressed: move(-columns)
+                Keys.onDownPressed: move(columns)
                 rowSpacing: 10 * page.u
                 columnSpacing: 14 * page.u
                 GtvTab {
                     id: primary
-                    readonly property bool canInstall: page.selected?.kind === "flatpak" && !page.selected?.removed && page.snapshot.available
+                    readonly property bool canInstall: page.selected?.kind === "flatpak" && page.snapshot.available === true && !page.selected?.removed
                     visible: !!page.selected && (page.selected.installed || page.selected.url || canInstall)
                     text: page.selected?.installed ? i18n("Open")
                         : page.selected?.kind === "web" ? i18n("Open in browser")
                         : page.selected?.kind === "external" ? i18n("Upstream download")
-                        : page.snapshot.flathub?.includes("user") ? i18n("Install") : i18n("Enable Flathub")
-                    KeyNavigation.left: closeButton
-                    KeyNavigation.right: updateButton
-                    Keys.onUpPressed: if (screenshot.visible) screenshot.forceActiveFocus()
-                    KeyNavigation.down: pinButton
+                        : i18n("Install")
                     onActivated: {
                         if (page.selected.installed || page.selected.url) {
                             details.close();
                             page.launch();
-                        } else if (page.snapshot.flathub.includes("user")) {
-                            page.submit("install", page.selected);
-                        } else {
-                            page.submit("setup");
+                        } else if (!page.busy) {
+                            if (page.userFlathub) {
+                                page.submit("install", page.selected);
+                            } else {
+                                page.confirmFlathub = true;
+                                confirm.open();
+                            }
                         }
                     }
                 }
@@ -500,58 +541,40 @@ FocusScope {
                     id: updateButton
                     text: i18n("Update")
                     visible: !!page.selected?.update
-                    KeyNavigation.left: primary
-                    KeyNavigation.right: uninstallButton
-                    KeyNavigation.down: gameButton
                     onActivated: page.submit("update", page.selected)
                 }
                 GtvTab {
                     id: uninstallButton
                     text: i18n("Uninstall")
                     visible: !!page.selected?.ref
-                    KeyNavigation.left: updateButton
-                    KeyNavigation.right: pinButton
-                    KeyNavigation.down: closeButton
-                    onActivated: if (!page.busy) confirm.open()
+                    onActivated: {
+                        if (!page.busy) {
+                            page.confirmFlathub = false;
+                            confirm.open();
+                        }
+                    }
                 }
                 GtvTab {
                     id: pinButton
                     text: i18n("Add to Your apps")
                     visible: !!page.selected?.desktop
-                    KeyNavigation.left: uninstallButton
-                    KeyNavigation.right: gameButton
-                    KeyNavigation.up: primary
                     onActivated: page.addApp(page.selected.desktop, false)
                 }
                 GtvTab {
                     id: gameButton
                     text: i18n("Add to Games")
                     visible: !!page.selected?.desktop && (page.selected.group === "gaming" || page.selected.desktop.game)
-                    KeyNavigation.left: pinButton
-                    KeyNavigation.right: detailCancel
-                    KeyNavigation.up: updateButton
                     onActivated: page.addApp(page.selected.desktop, true)
                 }
                 GtvTab {
                     id: detailCancel
                     text: page.busy ? i18n("Cancel transaction") : i18n("Retry")
                     visible: page.busy || ["failed", "cancelled"].includes(page.job.status)
-                    KeyNavigation.left: gameButton
-                    KeyNavigation.right: closeButton
                     onActivated: page.busy ? page.cancel() : page.retry()
                 }
                 GtvTab {
                     id: closeButton
                     text: i18n("Close")
-                    KeyNavigation.left: detailCancel
-                    KeyNavigation.right: primary
-                    Keys.onUpPressed: {
-                        if (screenshot.visible) {
-                            screenshot.forceActiveFocus();
-                        } else if (primary.visible) {
-                            primary.forceActiveFocus();
-                        }
-                    }
                     onActivated: details.close()
                 }
             }
@@ -570,30 +593,38 @@ FocusScope {
         Bigscreen.BackHandler.enabled: confirm.opened
         Bigscreen.BackHandler.onActivated: confirm.close()
         onOpened: keepButton.forceActiveFocus()
-        onClosed: if (details.opened && uninstallButton.visible) uninstallButton.forceActiveFocus()
+        onClosed: {
+            if (details.opened) {
+                const target = page.confirmFlathub ? primary : uninstallButton;
+                (target.visible ? target : closeButton).forceActiveFocus();
+            }
+        }
 
         contentItem: Column {
             spacing: 18 * page.u
+            Keys.onBackPressed: confirm.close()
             QQC2.Label {
                 width: parent.width
                 wrapMode: Text.WordWrap
                 textFormat: Text.PlainText
-                text: i18n("Uninstall %1? Its application data will be kept.", page.selected?.name || "")
+                text: page.confirmFlathub
+                    ? i18n("Enable Flathub for your account and install %1?", page.selected?.name || "")
+                    : i18n("Uninstall %1? Its application data will be kept.", page.selected?.name || "")
             }
             Row {
                 spacing: 18 * page.u
                 GtvTab {
                     id: keepButton
-                    text: i18n("Keep app")
+                    text: page.confirmFlathub ? i18n("Back") : i18n("Keep app")
                     KeyNavigation.right: removeButton
                     onActivated: confirm.close()
                 }
                 GtvTab {
                     id: removeButton
-                    text: i18n("Uninstall")
+                    text: page.confirmFlathub ? i18n("Enable and install") : i18n("Uninstall")
                     KeyNavigation.left: keepButton
                     onActivated: {
-                        page.submit("uninstall", page.selected);
+                        page.submit(page.confirmFlathub ? "install-with-setup" : "uninstall", page.selected);
                         confirm.close();
                     }
                 }
