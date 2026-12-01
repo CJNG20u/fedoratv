@@ -27,8 +27,9 @@ DIRS = [
     DATA / "applications",
     DATA / "flatpak/exports/share/applications",
     Path("/var/lib/flatpak/exports/share/applications"),
-    Path("/usr/local/share/applications"),
-    Path("/usr/share/applications"),
+    *(Path(base) / "applications" for base in
+      (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
+      if Path(base).is_absolute()),
 ]
 
 
@@ -82,13 +83,16 @@ def main():
             if not e.get("Name") or not e.get("Exec"):
                 continue
             ex = e.get("Exec", "")
+            categories = [c for c in e.get("Categories", "").split(";") if c]
+            if re.search(r"(?:heroic://launch/|lutris:(?://)?(?:rungame|rungameid)/)", ex):
+                categories.append("Game")
             apps[did] = {
                 "id": did,
                 "path": str(f.resolve()),
                 "name": e["Name"],
                 "icon": e.get("Icon", ""),
                 "artwork": local_artwork(did),
-                "categories": [c for c in e.get("Categories", "").split(";") if c],
+                "categories": categories,
                 "takesUri": any(code in ex for code in ("%u", "%U")),
                 "takesUrl": any(code in ex for code in ("%u", "%U", "%f", "%F")),
             }

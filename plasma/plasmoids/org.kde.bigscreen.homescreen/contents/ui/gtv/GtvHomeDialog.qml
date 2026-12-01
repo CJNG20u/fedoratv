@@ -43,7 +43,7 @@ Controls.Popup {
                 { id: "hero", title: i18n("Immersive hero") },
                 { id: "previews", title: i18n("Hero previews") },
                 { id: "tabLive", title: i18n("Live tab") },
-                { id: "tabGames", title: i18n("Games tab") },
+                { id: "tabGames", title: i18n("Steam tab") },
                 { id: "tabMusic", title: i18n("Music tab") },
                 { id: "tabStore", title: i18n("Store tab") },
                 { id: "reset", title: i18n("Restore default layout") }

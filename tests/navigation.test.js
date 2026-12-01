@@ -100,7 +100,7 @@ test("the existing app menu handles repeat, Back and Add/Remove without launchin
         vm.createContext({ get returnTo() { return popup.returnTo; }, set returnTo(item) { popup.returnTo = item; } }));
 
     scope.openAppActions(app, target);
-    assert.deepEqual(Array.from(popup.actions, action => action.text), ["Open Example", "Add to Your apps", "Add to Games"]);
+    assert.deepEqual(Array.from(popup.actions, action => action.text), ["Open Example", "Add to Your apps", "Add to Steam tab"]);
     press({ key: Qt.Key_Return, isAutoRepeat: true });
     assert.equal(popup.opened, true);
     const down = { key: Qt.Key_Down, accepted: true };

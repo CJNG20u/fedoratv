@@ -26,6 +26,7 @@ FocusScope {
     property var snapshot: ({})
     readonly property var storeData: Store.records(snapshot, desktopApps)
     readonly property var availableUpdates: storeData.installed.filter(app => app.update)
+    property string pendingCatalogId: ""
     property bool reading: false
     property bool refreshPending: false
     property bool polling: false
@@ -54,6 +55,25 @@ FocusScope {
         return true;
     }
 
+    function openCatalogApp(id) {
+        focusFirst();
+        pendingCatalogId = id;
+        if (!reading && snapshot.catalog) {
+            openPendingCatalogApp();
+        }
+    }
+
+    function openPendingCatalogApp() {
+        if (!pendingCatalogId || !visible) {
+            return;
+        }
+        const app = storeData.featured.find(item => item.uid === "catalog/" + pendingCatalogId);
+        pendingCatalogId = "";
+        if (app) {
+            showDetails(app, search, -1);
+        }
+    }
+
     function refresh() {
         if (reading) {
             refreshPending = true;
@@ -66,6 +86,7 @@ FocusScope {
             if (result.catalog) {
                 var focused = details.opened ? page.Window.window?.activeFocusItem : null;
                 snapshot = result;
+                openPendingCatalogApp();
                 if (focused && !focused.visible) {
                     closeButton.forceActiveFocus();
                 }

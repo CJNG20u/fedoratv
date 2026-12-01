@@ -46,6 +46,7 @@ test("transaction refresh scans the drawer and detects a newly installed preferr
         scannedApps: [],
         removedStoreIds: [],
         installedApps: [],
+        refreshSteamLocal() { steamScans++; },
         scanApps(done) {
             scans++;
             scope.applyScan(JSON.stringify([
@@ -57,10 +58,12 @@ test("transaction refresh scans the drawer and detects a newly installed preferr
         }
     };
     let scans = 0;
+    let steamScans = 0;
     const context = vm.createContext(scope);
     vm.runInContext(source("applyScan") + "\n" + source("refreshAfterStore"), context);
     scope.refreshAfterStore({ operation: "install", status: "completed" });
     assert.equal(scans, 1);
+    assert.equal(steamScans, 1);
     assert.equal(scope.scannedApps.length, 3);
     const providers = scope.scannedApps.filter(app => catalog.players.includes(app.key));
     assert.equal(catalog.preferredPlayer(providers, "stremio").name, "Stremio");
@@ -73,15 +76,16 @@ test("uninstall clears obsolete shortcuts, preserves other apps, and resets an u
     const configuration = { pinnedApps: "", games: "", youtubePlayer: app.key, moviePlayer: "stremio" };
     const scope = {
         Plasmoid: { configuration }, pinnedIds: [app.id, "other"],
-        gameSettings: { pinned: [app.id], hidden: [], order: [app.id, "other"] },
+        gameSettings: { pinned: [app.id], hidden: [], order: [app.id, "other"], favorites: ["other"] },
         installedApps: [app], scannedApps: [], removedStoreIds: [], curatedApps: [],
-        scanApps(done) { done(); }
+        scanApps(done) { done(); },
+        refreshSteamLocal() {}
     };
     const context = vm.createContext(scope);
-    vm.runInContext(source("refreshAfterStore"), context);
+    vm.runInContext(source("saveGameSettings") + "\n" + source("refreshAfterStore"), context);
     scope.refreshAfterStore({ operation: "uninstall", appId: app.id, status: "completed" });
     assert.deepEqual(JSON.parse(configuration.pinnedApps), ["other"]);
-    assert.deepEqual(JSON.parse(configuration.games), { pinned: [], hidden: [], order: ["other"] });
+    assert.deepEqual(JSON.parse(configuration.games), { pinned: [], hidden: [], order: ["other"], favorites: ["other"] });
     assert.equal(configuration.youtubePlayer, "automatic");
     assert.equal(configuration.moviePlayer, "stremio");
     assert.ok(scope.removedStoreIds.includes(app.id));

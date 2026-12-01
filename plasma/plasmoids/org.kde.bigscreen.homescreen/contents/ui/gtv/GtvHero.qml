@@ -39,6 +39,7 @@ FocusScope {
     property var previewItems: []
     property int previewIndex: -1
     property var previewItem: null
+    property bool showPreviewTextImmediately: false
     property int backdropFadeDuration: 700
     property var previewDetails: item => ""
     readonly property var carouselItem: items.length ? items[Math.min(index, items.length - 1)] : null
@@ -50,16 +51,29 @@ FocusScope {
         if (previewCandidate) {
             previewDelay.restart();
         } else {
+            if (showPreviewTextImmediately) {
+                current = carouselItem;
+                previewItem = null;
+            }
             requestArtwork(carouselItem, false, 300);
         }
     }
     Timer {
         id: previewDelay
         interval: 200
-        onTriggered: hero.requestArtwork(hero.previewCandidate, true, 300)
+        onTriggered: {
+            if (hero.showPreviewTextImmediately) {
+                hero.current = hero.previewCandidate;
+                hero.previewItem = hero.previewCandidate;
+            }
+            hero.requestArtwork(hero.previewCandidate, true, 300);
+        }
     }
     onCarouselItemChanged: {
         if (!previewCandidate) {
+            if (showPreviewTextImmediately) {
+                current = carouselItem;
+            }
             requestArtwork(carouselItem, false, 700);
         }
     }
@@ -290,8 +304,8 @@ FocusScope {
             commitArtwork(request, request.source);
         } else if (layer.status === Image.Error) {
             loading = -1;
-            if (request.preview && request.item.card && request.item.card !== request.source) {
-                requestArtwork(request.item, true, request.duration, true);
+            if ((request.preview || showPreviewTextImmediately) && request.item.card && request.item.card !== request.source) {
+                requestArtwork(request.item, request.preview, request.duration, true);
             } else {
                 displayed = -1;
                 commitArtwork(request, "");
@@ -439,7 +453,7 @@ FocusScope {
             fillMode: Image.PreserveAspectFit
             horizontalAlignment: Image.AlignLeft
             asynchronous: true
-            sourceSize.height: 256
+            sourceSize.height: hero.showPreviewTextImmediately ? Math.ceil(128 * hero.u * Screen.devicePixelRatio) : 256
         }
         // ... otherwise the title: large, regular weight. 76px at 1080p = 38sp (TV: 1sp = 2px)
         QQC2.Label {
@@ -471,6 +485,7 @@ FocusScope {
             spacing: 18 * hero.u
 
             Kirigami.ShadowedRectangle {
+                id: heroAction
                 width: watchRow.implicitWidth + 48 * hero.u
                 height: 52 * hero.u
                 radius: height / 2
@@ -506,7 +521,7 @@ FocusScope {
                     }
                     QQC2.Label {
                         anchors.verticalCenter: parent.verticalCenter
-                        text: hero.current && hero.current.kind === "app" ? i18n("Open") : i18n("Watch")
+                        text: hero.current?.actionLabel || (hero.current && hero.current.kind === "app" ? i18n("Open") : i18n("Watch"))
                         font.pixelSize: 22 * hero.u
                         font.weight: Font.DemiBold
                         color: hero.activeFocus ? "#111111" : "white"
@@ -547,14 +562,28 @@ FocusScope {
         }
     }
 
+    function acceptsHeroTap(point) {
+        if (!showPreviewTextImmediately) {
+            return true;
+        }
+        const position = heroAction.mapFromItem(hero, point.position);
+        return heroAction.contains(position);
+    }
+
     TapHandler {
-        onTapped: {
+        onTapped: point => {
+            if (!hero.acceptsHeroTap(point)) {
+                return;
+            }
             hero.forceActiveFocus();
             if (hero.carouselItem) {
                 hero.launchRequested(hero.carouselItem);
             }
         }
         onLongPressed: {
+            if (hero.showPreviewTextImmediately) {
+                return;
+            }
             hero.forceActiveFocus();
             if (hero.carouselItem) {
                 hero.menuRequested(hero.carouselItem);

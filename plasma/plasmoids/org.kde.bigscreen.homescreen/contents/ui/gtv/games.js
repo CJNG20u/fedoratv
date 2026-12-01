@@ -5,16 +5,28 @@
 const launchers = [
     "steam", "com.valvesoftware.steam", "heroic", "com.heroicgameslauncher.hgl",
     "lutris", "net.lutris.lutris", "bottles", "com.usebottles.bottles",
-    "retroarch", "org.libretro.retroarch", "moonlight", "com.moonlight_stream.moonlight"
+    "retroarch", "org.libretro.retroarch", "minecraft", "minecraft-launcher", "com.mojang.minecraft",
+    "prismlauncher", "org.prismlauncher.prismlauncher", "dolphin-emu", "org.dolphin_emu.dolphin-emu",
+    "pcsx2", "net.pcsx2.pcsx2", "ppsspp", "org.ppsspp.ppsspp"
 ];
 
 function isGame(categories, id) {
     return Array.from(categories || []).some(category => category === "Game" || category === "Emulator")
-        || launchers.includes(id.toLowerCase().replace(/\.desktop$/, ""));
+        || launchers.includes(desktopId(id)) || isStreaming(id);
+}
+
+function desktopId(id) {
+    return id.toLowerCase().replace(/\.desktop$/, "");
+}
+
+function isStreaming(id) {
+    return ["moonlight", "moonlight-qt", "com.moonlight_stream.moonlight",
+        "chiaki", "chiaki-ng", "re.chiaki.chiaki4deck", "io.github.streetpea.chiaki4deck",
+        "io.github.streetpea.chiaki-ng", "com.valvesoftware.steamlink", "steamlink"].includes(desktopId(id));
 }
 
 function isSteam(app) {
-    return ["steam", "com.valvesoftware.steam"].includes(app.id.toLowerCase());
+    return ["steam", "com.valvesoftware.steam"].includes(desktopId(app.id));
 }
 
 function library(apps, settings) {
@@ -37,11 +49,11 @@ function search(apps, query) {
 }
 
 function edit(settings, id, add) {
-    return {
+    return Object.assign({}, settings, {
         pinned: settings.pinned.filter(value => value !== id).concat(add ? [id] : []),
         hidden: settings.hidden.filter(value => value !== id).concat(add ? [] : [id]),
         order: settings.order
-    };
+    });
 }
 
 function move(settings, apps, id, step) {
@@ -53,6 +65,63 @@ function move(settings, apps, id, step) {
     }
     order.splice(index, 1);
     order.splice(target, 0, id);
-    return { pinned: settings.pinned, hidden: settings.hidden,
-        order: order.concat(settings.order.filter(value => !order.includes(value))) };
+    return Object.assign({}, settings, { order: order.concat(settings.order.filter(value => !order.includes(value))) });
+}
+
+function normalize(value) {
+    const settings = {};
+    for (const key of ["pinned", "hidden", "order", "favorites", "rowOrder", "hiddenRows", "manual"]) {
+        settings[key] = Array.isArray(value?.[key]) ? value[key] : [];
+    }
+    settings.custom = value?.custom || {};
+    return settings;
+}
+
+function rowKeys() {
+    return ["favorites", "recent", "installed", "other", "streaming", "owned",
+        "popular", "top_sellers", "specials", "new_releases"];
+}
+
+function dashboard(apps, local, personal, feeds, settings) {
+    const other = library(apps.concat(settings.manual), settings).filter(app => !isSteam(app));
+    const installed = new Map(local.map(item => [item.appid, item]));
+    const all = new Map();
+    const shortcuts = new Map(other.filter(app => /^steam_app_[0-9]+$/.test(app.id)).map(app => [app.id, app]));
+    function add(app) {
+        const custom = settings.custom[app.id] || {};
+        const entry = Object.assign({ icon: "input-gamepad" }, app, custom,
+            { dashboard: true, favorite: settings.favorites.includes(app.id) });
+        all.set(entry.id, entry);
+        return entry;
+    }
+    function steam(game) {
+        const id = "steam_app_" + game.appid;
+        return all.get(id) || add(Object.assign({}, shortcuts.get(id), game, installed.get(game.appid), { id }));
+    }
+    const localGames = local.map(steam);
+    const rows = {
+        installed: localGames,
+        other: [],
+        streaming: other.filter(app => isStreaming(app.id)).map(add),
+        recent: localGames.filter(game => game.lastPlayed > 0).sort((a, b) => b.lastPlayed - a.lastPlayed)
+            .concat((personal.recent || []).map(steam)),
+        owned: (personal.owned || []).map(steam)
+    };
+    for (const key of rowKeys().slice(6)) {
+        rows[key] = (feeds[key] || []).map(steam);
+    }
+    rows.other = other.filter(app => !isStreaming(app.id) && !all.has(app.id)).map(add);
+    rows.favorites = settings.favorites.map(id => all.get(id)).filter(Boolean);
+    const order = Array.from(new Set(settings.rowOrder.concat(rowKeys())));
+    const ordered = order.filter(key => rows[key] && !settings.hiddenRows.includes(key)).map(key => ({
+        key, items: Array.from(new Map(rows[key].filter(app => app.name && !settings.hidden.includes(app.id))
+            .map(app => [app.id, app])).values())
+    })).filter(row => row.items.length);
+    return { rows: ordered, all: Array.from(all.values()).filter(app => app.name && !settings.hidden.includes(app.id)) };
+}
+
+function artwork(app, key) {
+    const names = { card: "header.jpg", backdrop: "library_hero.jpg", logo: "logo.png" };
+    return app[key] || (app.appid && names[key]
+        ? "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/" + app.appid + "/" + names[key] : "");
 }

@@ -30,7 +30,7 @@ fedoratv replaces the KDE Plasma Bigscreen homescreen on Fedora with a Google TV
 - **Universal Search** — Select the magnifying glass and use the on-screen keyboard to search Cinemeta movies and series, YouTube, installed apps and games. Results open through the same player preferences as Home. Search history stays on this device and can be cleared on the search page.
 - **Customize Home** — In Settings, press OK to show or hide a row or optional tab, and use Left or Right to reorder rows. You can also turn off the hero or focus previews and restore the default layout.
 - **System Update** — Check the official main branch, review commit summaries, install the checked revision or roll back to the previous installation from Settings.
-- **Games library** — Discover installed games and launchers, add shortcuts, customize their order and launch Steam Big Picture from the couch.
+- **Steam dashboard** — Play installed Steam games, browse the Steam Store and keep non-Steam games and streaming clients in the same library.
 - **Native music player** — Connect Navidrome or another compatible Subsonic server, browse albums, artists, songs and playlists, search your library and keep music playing while navigating other tabs.
 - **Built-in app store** — Browse a curated Flathub catalog with artwork and app details, install, update, open or uninstall apps using your remote, and add installed apps to Your apps or Games.
 - **Automatic media-app detection** — Scans regular apps, Flatpaks (user and system) and whitelisted AppImages. Any app whose launcher says it's for video, audio, TV or music lands on Home; editors, recorders, mixers, settings and web browsers stay in the Apps tab. Favourites like Stremio, Nuvio, xStreamLab and Kodi always come first.
@@ -171,18 +171,39 @@ sudo systemd-hwdb update && sudo udevadm trigger -s input
 
 </details>
 
-## Games
+## Steam and non-Steam games
 
-Games discovers installed desktop shortcuts in the Game and Emulator categories,
-plus known launchers such as Steam, Heroic, Lutris, Bottles, RetroArch and Moonlight.
-Use the Apps context menu to add any app. In Games, press Menu, long-press OK or
-right-click to open, move or remove a shortcut. The Steam menu also opens Big
-Picture. Games inside launchers appear individually when they have desktop shortcuts.
+The **Steam** tab detects RPM and Flatpak Steam, including Steam libraries on
+mounted drives. It shows installed games and any recent play history Steam has
+recorded for the locally detected account. Use **Open Steam Big Picture** to go
+directly to the Steam client. If Steam is missing, **Install Steam** opens its
+Flathub Store details so you can review and confirm the installation.
 
-Press OK in Search Games to use the on-screen keyboard. Cards use installed icons,
-cached Steam headers when available, or a local JPEG at
-`~/.local/share/fedoratv/game-art/<desktop-id-without-.desktop>.jpg`.
-Fedora TV saves your library and its order with the homescreen settings.
+Use the D-pad to highlight a game and preview its artwork. Press OK to play an
+installed game or open details for a Steam discovery card. Press Menu or
+hold OK for game actions, news, favorites, custom names and artwork. The Steam
+client handles installs, purchases, account sign-in and Proton.
+
+**Other Games** includes Minecraft Launcher, Prism Launcher, emulators, Heroic,
+Lutris and other Linux games. Heroic and Lutris titles appear individually when
+they provide desktop shortcuts. Moonlight and chiaki-ng appear under **Game
+Streaming** and open their installed clients. Install supported Gaming apps
+through the **Store**. To add any installed application, open its Apps menu
+and choose **Add to Steam tab**. For an executable without a desktop entry, choose
+**Steam settings → Add executable**. Existing pins, hidden entries, ordering and
+tab visibility carry over. Choose **Settings → Customize Home** to toggle the
+Steam tab and **Steam settings → Customize gaming rows** to reorder or hide rows.
+
+For the optional account library, choose **Settings → Steam → Steam ID64 and
+API key · Save**. Enter your Steam ID64 (17 digits) and your Steam Web API key
+using the desktop dialog. Use **Test Connection**, **Refresh Library** or
+**Clear Credentials** in the same menu. Credentials are stored in a
+user-only file under `$XDG_CONFIG_HOME/fedoratv/steam.json` (defaults to
+`~/.config/fedoratv/steam.json`). Steam privacy settings govern access to owned
+and recently played titles. The installed library, non-Steam shortcuts and
+public feeds work without account credentials. Cached data is reused offline
+when available. Prices use Steam's formatted currency for the system locale's
+country and can differ from the country used by your Steam account.
 
 ## Music
 
@@ -221,7 +242,7 @@ A cancellation stops the remaining work and refreshes installed app status.
 | --- | --- |
 | Movies and TV | Stremio, Plex HTPC, Jellyfin Desktop, Kodi |
 | YouTube | VacuumTube, FreeTube, Red |
-| Gaming | Steam, Heroic Games Launcher, Lutris, Bottles, RetroArch, Moonlight |
+| Gaming | Steam, Heroic Games Launcher, Lutris, Bottles, RetroArch, Moonlight, Prism Launcher, chiaki-ng, Dolphin, PCSX2, PPSSPP |
 | Music and Media | Spotify, VLC, Elisa |
 | Browser shortcuts | Netflix, Disney+, Prime Video, YouTube |
 

@@ -67,6 +67,7 @@ FocusScope {
 
     // Stack order also indexes the page focus and navigation targets.
     property int currentPage: 0
+    onCurrentPageChanged: if (currentPage === 5) refreshSteam(false)
     property Item lastFocus: null
     property real zoomScale: 1
 
@@ -83,7 +84,7 @@ FocusScope {
             name: "focused"
             when: root.Window.activeFocusItem !== null
             PropertyChanges { root.opacity: 1; root.zoomScale: 1 }
-            StateChangeScript { script: { root.restoreFocus(); root.loadHistory(); } }
+            StateChangeScript { script: root.returnToLauncher() }
         },
         State {
             name: "unfocused"
@@ -119,7 +120,7 @@ FocusScope {
 
     // ---- Back key: content -> nav bar -> Home tab -> home overlay ----------
     Bigscreen.BackHandler.enabled: !titleLaunchOverlay.visible && !tabHome.activeFocus
-        && !actionsPopup.opened && !weatherDialog.opened && !youtubeDialog.opened && !gameSearch.keyboardOpen
+        && !actionsPopup.opened && !weatherDialog.opened && !youtubeDialog.opened && !gamesPage.keyboardOpen
         && !searchPage.keyboardOpen && !customizeHome.opened && !systemUpdate.opened
         && !musicPage.dialogOpen && !storePage.dialogOpen
     Bigscreen.BackHandler.onActivated: {
@@ -135,6 +136,16 @@ FocusScope {
     }
 
     // ---- Helpers ---------------------------------------------------------
+    function returnToLauncher() {
+        restoreFocus();
+        loadHistory();
+        if (currentPage === 5 || steamLaunchPending) {
+            steamLaunchPending = false;
+            scanApps();
+            refreshSteamLocal();
+        }
+    }
+
     function restoreFocus() {
         if (pendingTitleLaunch) {
             titleLaunchOverlay.forceActiveFocus();
@@ -176,6 +187,7 @@ FocusScope {
             searchReturnPage = currentPage;
             searchReturnFocus = returnTo;
             openPage(8);
+            refreshSteam(false);
         }
     }
 
@@ -375,12 +387,23 @@ FocusScope {
             return false;
         }
     }
+    Timer {
+        interval: 30 * 60 * 1000
+        repeat: true
+        running: root.currentPage === 5 && root.activeFocus
+        onTriggered: root.refreshSteam(false)
+    }
     Timer {     // at startup, then every 10 minutes
         interval: 10 * 60 * 1000
         repeat: true
         running: true
         triggeredOnStart: true
-        onTriggered: root.scanApps()
+        onTriggered: {
+            root.scanApps();
+            if (!root.steamLocal.clients) {
+                root.refreshSteamLocal();
+            }
+        }
     }
     Timer {     // shortly after Plasma's app list changes (install/uninstall)
         id: rescanTimer
@@ -469,60 +492,331 @@ FocusScope {
     }
     readonly property var gameSettings: {
         try {
-            const value = JSON.parse(Plasmoid.configuration.games);
-            return {
-                pinned: Array.isArray(value.pinned) ? value.pinned : [],
-                hidden: Array.isArray(value.hidden) ? value.hidden : [],
-                order: Array.isArray(value.order) ? value.order : []
-            };
+            return Games.normalize(JSON.parse(Plasmoid.configuration.games));
         } catch (err) {
-            return { pinned: [], hidden: [], order: [] };
+            return Games.normalize({});
         }
     }
-    readonly property var gameLibrary: Games.library(installedApps, gameSettings)
-    function editGame(app, add) {
-        Plasmoid.configuration.games = JSON.stringify(Games.edit(gameSettings, app.id, add));
+    property var steamLocal: ({})
+    property var steamPublic: ({})
+    property var steamPersonal: ({})
+    property var steamMetadata: ({})
+    property bool steamArtworkBusy: false
+    property var steamArtworkNext: null
+    property bool steamScanning: false
+    property bool steamLaunchPending: false
+    property bool steamPersonalBusy: false
+    property bool steamPublicBusy: false
+    property int steamAccountRevision: 0
+    property double steamPublicTime: 0
+    property double steamPersonalTime: 0
+    readonly property var steamRowTitles: ({
+        favorites: i18n("Favorites"), recent: i18n("Recently Played"), installed: i18n("Installed Steam Games"),
+        other: i18n("Other Games"), streaming: i18n("Game Streaming"), owned: i18n("Your Steam Library"),
+        popular: i18n("Popular on Steam"), top_sellers: i18n("Top Sellers"),
+        specials: i18n("Special Offers"), new_releases: i18n("New Releases")
+    })
+    readonly property var steamDashboard: Games.dashboard(installedApps, steamLocal.games || [],
+        steamPersonal, steamPublic, gameSettings)
+    readonly property var gameLibrary: steamDashboard.all
+    readonly property bool hasSteam: (steamLocal.clients || []).length > 0
+    readonly property var steamShortcuts: [
+        hasSteam ? { id: "bigpicture", name: i18n("Open Steam Big Picture"), actionLabel: i18n("Open"), icon: "steam",
+            run: () => root.launchSteam("bigpicture") }
+            : { id: "install-steam", name: i18n("Install Steam"), actionLabel: i18n("Open Store"), icon: "steam",
+                run: () => root.openSteamStoreInstall() },
+        { id: "steam-settings", name: i18n("Steam settings"), icon: "configure",
+            run: target => root.openSteamSettings(target) }
+    ]
+
+    function steamRequest(args, callback) {
+        return helper("steam", args, (code, output) => {
+            var result;
+            try {
+                result = code === 0 ? JSON.parse(output) : { error: true };
+            } catch (err) {
+                result = { error: true };
+            }
+            if (callback) {
+                callback(result);
+            }
+        });
     }
-    function moveGame(app, step) {
-        Plasmoid.configuration.games = JSON.stringify(Games.move(gameSettings, gameLibrary, app.id, step));
-        restoreGameTile(app.id);
+    function refreshSteamLocal() {
+        if (steamScanning) {
+            return;
+        }
+        steamScanning = true;
+        steamRequest(["local"], result => {
+            steamScanning = false;
+            if (!result.error && JSON.stringify(result) !== JSON.stringify(steamLocal)) {
+                steamLocal = result;
+            }
+        });
+    }
+    function refreshSteam(force) {
+        refreshSteamLocal();
+        var now = Date.now();
+        if (!steamPublicBusy && (force || now - steamPublicTime > 30 * 60 * 1000)) {
+            steamPublicBusy = true;
+            steamPublicTime = now;
+            steamRequest(["public"], result => {
+                steamPublicBusy = false;
+                if (!result.error && JSON.stringify(result) !== JSON.stringify(steamPublic)) {
+                    steamPublic = result;
+                }
+            });
+        }
+        if (!steamPersonalBusy && (force || now - steamPersonalTime > 30 * 60 * 1000)) {
+            var revision = steamAccountRevision;
+            steamPersonalTime = now;
+            steamPersonalBusy = true;
+            steamRequest(force ? ["personal", "refresh"] : ["personal"], result => {
+                steamPersonalBusy = false;
+                if (revision === steamAccountRevision && !result.error
+                        && JSON.stringify(result) !== JSON.stringify(steamPersonal)) {
+                    steamPersonal = result;
+                } else if (revision !== steamAccountRevision) {
+                    refreshSteam(false);
+                }
+            });
+        }
+    }
+    function loadSteamArtwork(app) {
+        steamArtworkNext = app;
+        if (steamArtworkBusy || !app?.appid || steamMetadata[app.id]) {
+            return;
+        }
+        steamArtworkBusy = true;
+        const localKeys = ["backdrop", "logo", "card", "portrait"].filter(key => app[key]);
+        steamRequest(["assets", app.appid].concat(localKeys), result => {
+            steamArtworkBusy = false;
+            if (steamArtworkNext?.id === app.id) {
+                if (!result.error && Object.keys(result).length) {
+                    var entries = Object.entries(steamMetadata).slice(-47);
+                    steamMetadata = Object.fromEntries(entries.concat([[app.id, result]]));
+                }
+            } else {
+                loadSteamArtwork(steamArtworkNext);
+            }
+        });
+    }
+    function launchSteam(action, app) {
+        steamLaunchPending = true;
+        steamRequest(["launch", action, app?.appid || "", app?.client || ""], result => {
+            if (!result.launched) {
+                steamLaunchPending = false;
+                if (currentPage === 5 && !actionsPopup.opened) {
+                    showGamePopup(i18n("Steam could not be started"), "", [], lastFocus);
+                }
+            }
+        });
+    }
+    function saveGameSettings(update) {
+        Plasmoid.configuration.games = JSON.stringify(Object.assign({}, gameSettings, update));
+    }
+    function editGame(app, add) {
+        saveGameSettings(Games.edit(gameSettings, app.id, add));
     }
     function restoreGameTile(id) {
         Qt.callLater(function() {
-            if (root.currentPage !== 5) {
-                return;
+            if (root.currentPage === 5) {
+                gamesPage.focusGame(id);
             }
-            var index = Games.search(root.gameLibrary, gameSearch.text).findIndex(app => app.id === id);
-            if (index >= 0) {
-                gamesRow.currentIndex = index;
-            }
-            gamesPage.focusFirst();
         });
     }
-    function openGameActions(app, returnTo) {
-        const actions = [{ text: i18n("Open %1", app.name), icon: app.icon, run: () => root.openApp(app) }];
-        if (Games.isSteam(app)) {
-            actions.push({ text: i18n("Open Steam Big Picture"), icon: "input-gamepad", run: () => {
-                Plasmoid.showAppLaunchScreen(app.name, app.icon);
-                root.run(app.id.toLowerCase() === "com.valvesoftware.steam"
-                    ? "flatpak run com.valvesoftware.Steam -bigpicture" : "steam -bigpicture");
-            } });
+    function gameActionLabel(app) {
+        return app.actionLabel || (app.appid ? (app.installed && app.client || app.storageId && hasSteam ? i18n("Play Game") : i18n("Game Details"))
+            : i18n("Launch Application"));
+    }
+    function activateGame(app, target) {
+        if (app.run) {
+            app.run(target);
+        } else if (app.appid) {
+            if (app.installed && app.client) {
+                launchSteam("play", app);
+            } else if (app.storageId && hasSteam) {
+                steamLaunchPending = true;
+                openApp(app);
+            } else {
+                openGameActions(app, target);
+            }
+        } else if (app.executable) {
+            steamRequest(["exec", app.executable]);
+        } else {
+            openApp(app);
         }
-        const index = gameLibrary.findIndex(item => item.id === app.id);
-        if (index > 0) {
-            actions.push({ text: i18n("Move left"), icon: "go-previous", run: () => root.moveGame(app, -1) });
-        }
-        if (index < gameLibrary.length - 1) {
-            actions.push({ text: i18n("Move right"), icon: "go-next", run: () => root.moveGame(app, 1) });
-        }
-        actions.push({ text: i18n("Remove from Games"), icon: "list-remove", run: () => {
-            root.editGame(app, false);
-            root.restoreGameTile("");
-        } });
-        actionsPopup.item = { title: app.name };
-        actionsPopup.actions = actions;
-        actionsPopup.returnTo = returnTo;
+    }
+    function gameAction(text, icon, run) {
+        return { text, icon, run };
+    }
+    function showGamePopup(title, description, actions, target) {
+        actionsPopup.item = { title, description };
+        actionsPopup.actions = actions.length ? actions : [gameAction(i18n("Close"), "dialog-close", () => {})];
+        actionsPopup.returnTo = target;
         actionsPopup.open();
+    }
+    function steamWeb(path, app) {
+        Qt.openUrlExternally("https://store.steampowered.com/" + path + "/" + app.appid + "/");
+    }
+    function openSteamNews(app, target) {
+        showGamePopup(i18n("Game News"), "", [
+            gameAction(i18n("Open Steam News"), "internet-web-browser", () => steamWeb("news/app", app))
+        ], target);
+        steamRequest(["news", app.appid], result => {
+            if (!actionsPopup.opened || actionsPopup.item?.newsId !== app.appid) {
+                return;
+            }
+            actionsPopup.actions = (result.items || []).map(item => gameAction(item.title, "news-subscribe",
+                () => Qt.openUrlExternally(item.url))).concat(actionsPopup.actions);
+        });
+        actionsPopup.item = Object.assign({}, actionsPopup.item, { newsId: app.appid });
+    }
+    function openGameActions(app, target) {
+        if (app.run) {
+            return;
+        }
+        var canPlay = app.installed && app.client || app.storageId && hasSteam;
+        var actions = [];
+        if (!app.appid || canPlay) {
+            actions.push(gameAction(gameActionLabel(app), app.icon, () => activateGame(app, target)));
+        }
+        if (app.appid) {
+            if (!app.installed && !app.storageId && hasSteam) {
+                actions.push(gameAction(i18n("Install Game"), "download", () => launchSteam("install", app)));
+            }
+            actions.push(gameAction(i18n("Open Steam Store"), "internet-web-browser", () => steamWeb("app", app)));
+            actions.push(gameAction(i18n("View Game News"), "news-subscribe", () => openSteamNews(app, target)));
+            loadSteamArtwork(app);
+        }
+        actions.push(gameAction(app.favorite ? i18n("Remove from Favorites") : i18n("Add to Favorites"),
+            "favorites", () => {
+                saveGameSettings({ favorites: gameSettings.favorites.filter(id => id !== app.id)
+                    .concat(app.favorite ? [] : [app.id]) });
+                restoreGameTile(app.id);
+            }));
+        actions.push(gameAction(i18n("Customize name and artwork"), "document-edit", () => {
+            steamRequest(["customize", app.name], result => {
+                if (result.name) {
+                    var custom = Object.assign({}, gameSettings.custom);
+                    custom[app.id] = Object.assign({}, custom[app.id], result);
+                    saveGameSettings({ custom });
+                    restoreGameTile(app.id);
+                }
+            });
+        }));
+        if (app.executable || gameSettings.pinned.includes(app.id)) {
+            actions.push(gameAction(i18n("Remove Shortcut"), "list-remove", () => {
+                saveGameSettings({ pinned: gameSettings.pinned.filter(id => id !== app.id),
+                    manual: gameSettings.manual.filter(item => item.id !== app.id) });
+                restoreGameTile("");
+            }));
+        }
+        if (!app.appid) {
+            var row = steamDashboard.rows.find(row => row.key === (Games.isStreaming(app.id) ? "streaming" : "other"));
+            var index = row?.items.findIndex(item => item.id === app.id) ?? -1;
+            for (var step of [-1, 1]) {
+                if (index >= 0 && index + step >= 0 && index + step < row.items.length) {
+                    actions.push(moveGameAction(app, row.items, step));
+                }
+            }
+        }
+        actions.push(gameAction(i18n("Hide Game"), "view-hidden", () => {
+            editGame(app, false);
+            restoreGameTile("");
+        }));
+        showGamePopup(app.name, "", actions, target);
+        actionsPopup.item = Object.assign({}, actionsPopup.item, { gameId: app.id });
+    }
+    function moveGameAction(app, items, step) {
+        return gameAction(step < 0 ? i18n("Move left") : i18n("Move right"), "transform-move", () => {
+            saveGameSettings(Games.move(gameSettings, items, app.id, step));
+            restoreGameTile(app.id);
+        });
+    }
+    function openSteamStoreInstall() {
+        currentPage = 7;
+        Qt.callLater(() => storePage.openCatalogApp("com.valvesoftware.Steam"));
+    }
+    function configureSteamRows(target, selectedKey) {
+        var order = Array.from(new Set(gameSettings.rowOrder.concat(Games.rowKeys())));
+        var actions = order.map(key => gameAction(steamRowTitles[key], gameSettings.hiddenRows.includes(key)
+            ? "view-hidden" : "view-visible", () => configureSteamRows(target, key)));
+        if (!selectedKey) {
+            showGamePopup(i18n("Customize gaming rows"), "", actions, target);
+            return;
+        }
+        var index = order.indexOf(selectedKey);
+        var hidden = gameSettings.hiddenRows.includes(selectedKey);
+        var edits = [gameAction(hidden ? i18n("Show row") : i18n("Hide row"), "view-visible", () => {
+            saveGameSettings({ hiddenRows: gameSettings.hiddenRows.filter(key => key !== selectedKey)
+                .concat(hidden ? [] : [selectedKey]) });
+            configureSteamRows(target, selectedKey);
+        })];
+        for (var step of [-1, 1]) {
+            if (index + step >= 0 && index + step < order.length) {
+                edits.push(gameAction(step < 0 ? i18n("Move up") : i18n("Move down"), "transform-move", () => {
+                    var updated = order.slice();
+                    updated.splice(index, 1);
+                    updated.splice(index + step, 0, selectedKey);
+                    saveGameSettings({ rowOrder: updated });
+                    configureSteamRows(target, selectedKey);
+                }));
+            }
+        }
+        edits.push(gameAction(i18n("Gaming rows"), "go-previous", () => configureSteamRows(target)));
+        showGamePopup(steamRowTitles[selectedKey], "", edits, target);
+    }
+    function openSteamSettings(target, notice) {
+        refreshSteamLocal();
+        var messages = {
+            connected: i18n("Steam account connected."), private: i18n("Steam game details are private or unavailable."),
+            unconfigured: i18n("Steam account credentials are optional."), unavailable: i18n("Steam could not be reached."),
+            invalid: i18n("Check the Steam ID64 or Web API key."), saved: i18n("Steam account settings saved."),
+            cleared: i18n("Steam credentials cleared.")
+        };
+        var actions = [
+            gameAction(i18n("Steam ID64 and API key · Save"), "document-save", () => steamRequest(["save"], result => {
+                if (result.status === "saved") {
+                    steamAccountRevision++;
+                    steamPersonal = {};
+                    steamPersonalTime = 0;
+                    refreshSteam(false);
+                }
+                if (result.status !== "cancelled" && target?.visible && !actionsPopup.opened) {
+                    openSteamSettings(target, result.status || "unavailable");
+                }
+            })),
+            gameAction(i18n("Test Connection"), "network-connect", () => steamRequest(["test"], result => {
+                if (target?.visible && !actionsPopup.opened) {
+                    openSteamSettings(target, result.status || "unavailable");
+                }
+            })),
+            gameAction(i18n("Clear Credentials"), "edit-clear", () => steamRequest(["clear"], result => {
+                steamAccountRevision++;
+                steamPersonal = {};
+                steamPersonalTime = 0;
+                openSteamSettings(target, result.status || "unavailable");
+            })),
+            gameAction(i18n("Refresh Library"), "view-refresh", () => {
+                scanApps();
+                refreshSteam(true);
+            }),
+            gameAction(i18n("Customize gaming rows"), "configure", () => configureSteamRows(target)),
+            gameAction(i18n("Add executable"), "list-add", () => steamRequest(["shortcut"], result => {
+                if (result.id) {
+                    saveGameSettings({ manual: gameSettings.manual.filter(app => app.id !== result.id).concat([result]),
+                        hidden: gameSettings.hidden.filter(id => id !== result.id) });
+                    restoreGameTile(result.id);
+                }
+            })),
+            gameAction(i18n("Show hidden games"), "view-visible", () => {
+                saveGameSettings({ hidden: [] });
+                restoreGameTile("");
+            })
+        ];
+        showGamePopup(i18n("Steam"), messages[notice] || "", actions, target);
+        actionsPopup.item = Object.assign({}, actionsPopup.item, { steamStatus: true });
     }
     // Live tab keeps every detected media app, even ones removed from Home
     readonly property var liveApps: curatedApps.filter(a => Catalog.isLive(a))
@@ -645,6 +939,7 @@ FocusScope {
         const removed = job.operation === "uninstall" && job.status === "completed" ? job.appId : "";
         const previous = installedApps.find(app => app.id === removed);
         scanApps(() => {
+            refreshSteamLocal();
             if (!removed || scannedApps.some(app => app.id === removed)) {
                 return;
             }
@@ -653,7 +948,7 @@ FocusScope {
                 removedStoreIds = removedStoreIds.concat([removed]);
             }
             Plasmoid.configuration.pinnedApps = JSON.stringify(pinnedIds.filter(id => id !== removed));
-            Plasmoid.configuration.games = JSON.stringify({
+            saveGameSettings({
                 pinned: gameSettings.pinned.filter(id => id !== removed),
                 hidden: gameSettings.hidden.filter(id => id !== removed),
                 order: gameSettings.order.filter(id => id !== removed)
@@ -1132,7 +1427,7 @@ FocusScope {
             acts.push({ text: i18n("Add to Your apps"), icon: "list-add", run: () => root.addToYourApps(app) });
         }
         const added = gameLibrary.some(game => game.id === app.id);
-        acts.push({ text: added ? i18n("Remove from Games") : i18n("Add to Games"),
+        acts.push({ text: added ? i18n("Remove from Steam tab") : i18n("Add to Steam tab"),
             icon: added ? "list-remove" : "list-add", run: () => root.editGame(app, !added) });
         actionsPopup.item = { title: app.name };
         actionsPopup.actions = acts;
@@ -1249,8 +1544,12 @@ FocusScope {
             text: modelData.name
             subtitle: modelData.tagline || ""
             iconSource: modelData.icon
-            onActivated: root.openApp(modelData)
-            onMenuRequested: root.openAppActions(modelData, searchTile)
+            artworkSource: modelData.dashboard ? (root.fileUrl(modelData.artwork)
+                || root.steamMetadata[modelData.id]?.card || Games.artwork(modelData, "card")) : ""
+            menuOnHold: modelData.dashboard || false
+            onActivated: modelData.dashboard ? root.activateGame(modelData, searchTile) : root.openApp(modelData)
+            onMenuRequested: modelData.dashboard ? root.openGameActions(modelData, searchTile)
+                : root.openAppActions(modelData, searchTile)
         }
     }
     readonly property real posterRowHeight: Math.round(posterW * 9 / 16) * 1.04 + 64 * u
@@ -1563,6 +1862,8 @@ FocusScope {
                         } else if (modelData.action === "customizeHome") {
                             customizeHome.returnTo = settingCard;
                             customizeHome.open();
+                        } else if (modelData.action === "steamSettings") {
+                            root.openSteamSettings(settingCard);
                         } else if (modelData.action === "youtubeSettings") {
                             youtubeDialog.returnTo = settingCard;
                             youtubeDialog.open();
@@ -1601,6 +1902,7 @@ FocusScope {
                             { label: i18n("Series player"), icon: "video-x-generic", action: "seriesPlayer" },
                             { label: i18n("YouTube player"), icon: "video-x-generic", action: "youtubePlayer" },
                             { label: i18n("YouTube recommendations"), icon: "view-list-video", action: "youtubeSettings" },
+                            { label: i18n("Steam"), icon: "steam", action: "steamSettings" },
                             { label: i18n("Customize Home"), icon: "configure", action: "customizeHome" },
                             { label: i18n("Weather"),       icon: "weather-few-clouds",             action: "weather" },
                             { label: i18n("Wi-Fi"),         icon: "network-wireless",               action: "kcm_mediacenter_wifi" },
@@ -1675,60 +1977,12 @@ FocusScope {
             }
         }
 
-        FocusScope {
+        GtvSteamPage {
             id: gamesPage
-            function focusFirst() {
-                if (gamesRow.visible) {
-                    gamesRow.forceActiveFocus();
-                } else {
-                    gameSearch.forceActiveFocus();
-                }
-                return true;
-            }
-
-            GtvSearchField {
-                id: gameSearch
-                x: root.sideMargin
-                y: root.contentTop
-                width: Math.min(parent.width / 2, 500 * root.u)
-                placeholderText: i18n("Search games")
-                onNavigateUp: root.focusTabBar()
-                onNavigateDown: if (gamesRow.visible) gamesRow.forceActiveFocus()
-            }
-
-            QQC2.Label {
-                anchors.centerIn: parent
-                visible: !gamesRow.visible
-                text: gameSearch.text ? i18n("No matching games")
-                    : i18n("Installed games appear here. Use the Apps menu to add more.")
-                color: "#bdc1c6"
-            }
-
-            GtvRow {
-                id: gamesRow
-                anchors { left: parent.left; right: parent.right; top: gameSearch.bottom; topMargin: 32 * root.u }
-                title: i18n("Game library")
-                sideMargin: root.sideMargin
-                cardWidth: root.cardW
-                cardHeight: root.cardH
-                model: Games.search(root.gameLibrary, gameSearch.text)
-                onNavigateUp: gameSearch.forceActiveFocus()
-                delegate: GtvCard {
-                    id: gameTile
-                    required property var modelData
-                    required property int index
-                    cardWidth: root.cardW
-                    cardHeight: root.cardH
-                    glass: true
-                    menuOnHold: true
-                    text: modelData.name
-                    iconSource: modelData.icon || "input-gamepad"
-                    artworkSource: root.fileUrl(modelData.artwork)
-                    onPointerSelected: gamesRow.currentIndex = index
-                    onActivated: root.openApp(modelData)
-                    onMenuRequested: root.openGameActions(modelData, gameTile)
-                }
-            }
+            host: root
+            rows: root.steamDashboard.rows
+            commands: root.steamShortcuts
+            metadata: root.steamMetadata
         }
 
         GtvMusicPage {
@@ -1897,7 +2151,7 @@ FocusScope {
                     GtvTab {
                         id: tabGames
                         visible: !root.hiddenHome("tabGames")
-                        text: i18n("Games")
+                        text: i18n("Steam")
                         selected: root.currentPage === 5
                         KeyNavigation.left: tabLive
                         KeyNavigation.right: tabMusic
@@ -2090,7 +2344,7 @@ FocusScope {
             returnTo = null;
             if (target && target.visible && target.enabled) {
                 target.forceActiveFocus();
-            } else if (root.currentPage === 0 && homePage.focusFirst()) {
+            } else if ((root.currentPage === 0 || root.currentPage === 5) && root.focusPage()) {
                 return;
             } else {
                 root.focusTabBar();
@@ -2117,11 +2371,49 @@ FocusScope {
                 font.pixelSize: 32 * root.u
                 elide: Text.ElideRight
             }
+            RowLayout {
+                id: gameInfo
+                Layout.fillWidth: true
+                readonly property var details: root.steamMetadata[actionsPopup.item?.gameId] || ({})
+                visible: gameDescription.text.length > 0 || gamePortrait.status === Image.Ready
+                spacing: 16 * root.u
+
+                Image {
+                    id: gamePortrait
+                    Layout.preferredWidth: 84 * root.u
+                    Layout.preferredHeight: 126 * root.u
+                    source: gameInfo.details.portrait || ""
+                    sourceSize.width: Math.ceil(84 * root.u * Screen.devicePixelRatio)
+                    asynchronous: true
+                    visible: status === Image.Ready
+                }
+                QQC2.Label {
+                    id: gameDescription
+                    Layout.fillWidth: true
+                    readonly property var details: gameInfo.details
+                    text: actionsPopup.item?.steamStatus ? [
+                        !root.steamLocal.clients ? i18n("Detecting Steam…") : root.hasSteam
+                            ? i18n("Detected Steam: %1", root.steamLocal.clients.join(", ")) : i18n("Steam is not installed"),
+                        root.steamLocal.account ? i18n("Local Steam ID64: %1", root.steamLocal.account) : "",
+                        actionsPopup.item.description || (root.steamLocal.configured
+                            ? i18n("Steam Web API credentials saved") : i18n("Steam Web API credentials are optional"))
+                    ].filter(Boolean).join("\n") : [details.genre, details.release, details.price,
+                        details.discount ? "−" + details.discount + "%" : "", details.description, actionsPopup.item?.description].filter(Boolean).join("  ·  ")
+                    visible: text.length > 0
+                    textFormat: Text.PlainText
+                    color: "#bdc1c6"
+                    font.pixelSize: 19 * root.u
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 5
+                    elide: Text.ElideRight
+                }
+            }
             ListView {
                 id: actionList
                 Layout.fillWidth: true
-                Layout.preferredHeight: contentHeight
-                interactive: false
+                Layout.preferredHeight: Math.min(contentHeight, root.height * 0.68)
+                clip: contentHeight > height
+                interactive: contentHeight > height
                 spacing: 6 * root.u
                 model: actionsPopup.actions
                 keyNavigationEnabled: true
