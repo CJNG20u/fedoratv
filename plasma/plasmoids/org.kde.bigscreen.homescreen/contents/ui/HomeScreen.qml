@@ -706,7 +706,7 @@ FocusScope {
     }
 
     function fileUrl(path) {
-        return path ? "file://" + encodeURI(path) : "";
+        return path ? "file://" + path.split("/").map(segment => encodeURIComponent(segment)).join("/") : "";
     }
     function toTitle(i) {
         return {
@@ -716,7 +716,7 @@ FocusScope {
             imdbId: i.imdbId || "",
             tmdbId: i.tmdbId || "",
             title: i.title,
-            tag: [i.provider, i.category, i.year].filter(Boolean).join("  ·  "),
+            tag: [i.category, i.year].filter(Boolean).join("  ·  "),
             synopsis: (i.label || "Trending") + "  |  " + (i.overview || ""),
             backdrop: root.fileUrl(i.backdrop),
             logo: root.fileUrl(i.logo),

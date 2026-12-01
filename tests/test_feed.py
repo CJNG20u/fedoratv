@@ -27,22 +27,34 @@ class TitleFeedTest(unittest.TestCase):
         with patch.dict(self.title_item.__globals__, {"get_json": catalog}):
             movie, series = self.feed["cinemeta_items"]()
 
-        hero = self.title_item(movie, "Stremio", True)
-        pick = self.title_item(series, "Stremio", False)
+        hero = self.title_item(movie, "Cinemeta")
+        pick = self.title_item(series, "Cinemeta")
         self.assertEqual((hero["type"], hero["imdbId"], hero["tmdbId"]), ("movie", "tt0133093", "603"))
         self.assertEqual((pick["type"], pick["imdbId"]), ("series", "tt0944947"))
         self.assertEqual(pick["deeplink"], "stremio:///detail/series/tt0944947")
 
+    def test_top_pick_retains_full_backdrop_and_matching_logo(self):
+        with patch.dict(self.title_item.__globals__, {
+            "fetch_image": lambda url, *args: url,
+            "make_card": lambda key, *args: key,
+        }):
+            item = self.title_item({"id": "tt123", "name": "Current title", "type": "movie",
+                                    "background": "tt123-bg.jpg", "logo": "tt123-logo.png"}, "Cinemeta")
+            self.assertEqual((item["backdrop"], item["logo"]), ("tt123-bg.jpg", "tt123-logo.png"))
+            renamed = self.title_item({"id": "tt123", "name": "Old title", "type": "movie",
+                                       "background": "tt123-bg.jpg", "logo": "tt123-logo.png"}, "Cinemeta")
+            self.assertNotEqual(item["card"], renamed["card"])
+
     def test_addon_uses_catalog_type_and_namespaced_tmdb_id(self):
-        item = self.title_item({"id": "tmdb:tv:1399", "name": "Game of Thrones"}, "Addon", False, "series")
+        item = self.title_item({"id": "tmdb:tv:1399", "name": "Game of Thrones"}, "Addon", "series")
         self.assertEqual((item["type"], item["imdbId"], item["tmdbId"]), ("series", "", "1399"))
 
     def test_external_imdb_id_and_unqualified_id(self):
-        item = self.title_item({"id": "603", "external_ids": {"imdb_id": "tt0133093"}}, "Addon", False, "movie")
+        item = self.title_item({"id": "603", "external_ids": {"imdb_id": "tt0133093"}}, "Addon", "movie")
         self.assertEqual((item["imdbId"], item["tmdbId"]), ("tt0133093", ""))
 
     def test_ignores_invalid_ids(self):
-        item = self.title_item({"id": "local:42", "imdbId": "tt1/2", "tmdb_id": -1}, "Addon", False)
+        item = self.title_item({"id": "local:42", "imdbId": "tt1/2", "tmdb_id": -1}, "Addon")
         self.assertEqual((item["type"], item["imdbId"], item["tmdbId"], item["deeplink"]), ("", "", "", ""))
 
 

@@ -46,24 +46,21 @@ FocusScope {
 
     onPreviewCandidateChanged: {
         previewDelay.stop();
+        loading = -1;
         if (previewCandidate) {
-            if (previewItem) {
-                loading = -1;
-            }
             previewDelay.restart();
-        } else if (previewItem) {
-            backdropFadeDuration = 300;
-            previewItem = null;
-            loadArtwork();
+        } else {
+            requestArtwork(carouselItem, false, 300);
         }
     }
     Timer {
         id: previewDelay
         interval: 200
-        onTriggered: {
-            hero.backdropFadeDuration = 300;
-            hero.previewItem = hero.previewCandidate;
-            hero.loadArtwork();
+        onTriggered: hero.requestArtwork(hero.previewCandidate, true, 300)
+    }
+    onCarouselItemChanged: {
+        if (!previewCandidate) {
+            requestArtwork(carouselItem, false, 700);
         }
     }
     Repeater {
@@ -73,7 +70,7 @@ FocusScope {
             visible: false
             asynchronous: true
             sourceSize.width: 1280
-            source: hero.artFor(hero.previewItems[hero.previewIndex + modelData])
+            source: hero.artFor(hero.previewItems[hero.previewIndex + modelData], true)
         }
     }
     property int index: 0
@@ -83,7 +80,7 @@ FocusScope {
     readonly property color pageColor: "#0B0D12"
 
     readonly property real u: Math.max(0.6, Screen.height / 1080)
-    readonly property var current: previewItem || carouselItem
+    property var current: null
 
     Layout.fillWidth: true
     visible: items.length > 0
@@ -166,7 +163,13 @@ FocusScope {
         }
         return names;
     }
-    function artFor(item) {
+    onCustomNamesChanged: {
+        if (!previewCandidate) {
+            requestArtwork(carouselItem, false, 700);
+        }
+    }
+
+    function artFor(item, preview) {
         if (!item) {
             return "";
         }
@@ -181,9 +184,9 @@ FocusScope {
                 }
             }
         }
-        return "";
+        return preview ? (item.card || "") : "";
     }
-    readonly property string artSource: artFor(current)
+    property string artSource: ""
 
     // Colour of the artwork (or app icon): tints the no-artwork wash and the page glow
     Kirigami.ImageColors {
@@ -220,28 +223,53 @@ FocusScope {
     property int displayed: -1
     property int loading: -1
 
-    function loadArtwork() {
-        const shown = displayed >= 0 ? layers.itemAt(displayed) as Image : null;
-        if (shown && String(shown.source) === artSource) {
-            loading = -1;
+    property var artworkRequest: null
+
+    function commitArtwork(request, source) {
+        if (request !== artworkRequest) {
             return;
         }
-        if (!artSource) {
-            loading = -1;
+        artSource = source;
+        current = request.item;
+        previewItem = request.preview ? request.item : null;
+    }
+
+    function requestArtwork(item, preview, duration, fallback) {
+        if (!layers || (preview && !item)) {
+            return;
+        }
+        const source = fallback ? item.card : artFor(item, preview);
+        const request = { item, preview, duration, source, fallback: !!fallback };
+        artworkRequest = request;
+        loading = -1;
+        if (!source) {
             displayed = -1;
+            commitArtwork(request, "");
+            return;
+        }
+        const shown = displayed >= 0 ? layers.itemAt(displayed) as BackdropLayer : null;
+        if (shown && String(shown.source) === source) {
+            commitArtwork(request, source);
             return;
         }
         const next = displayed === 0 ? 1 : 0;
-        const layer = layers.itemAt(next) as Image;
+        const layer = layers.itemAt(next) as BackdropLayer;
         if (layer) {
+            if (shown) {
+                shown.finishFade();
+            }
             loading = next;
-            layer.source = artSource;
-            acceptArtwork(next, layer);
+            layer.source = source;
+            if (loading === next && artworkRequest === request) {
+                acceptArtwork(next, layer);
+            }
         }
     }
 
     function acceptArtwork(layerIndex, layer) {
-        if (layerIndex !== loading || String(layer.source) !== artSource) {
+        const request = artworkRequest;
+        if (!request || layerIndex !== loading || String(layer.source) !== request.source
+                || (request.preview && request.item !== previewCandidate)) {
             return;
         }
         if (layer.status === Image.Ready) {
@@ -250,12 +278,60 @@ FocusScope {
             if (old) {
                 old.z = 0;
             }
+            backdropFadeDuration = request.duration;
             layer.z = 1;
             layer.reveal();
             displayed = layerIndex;
+            commitArtwork(request, request.source);
         } else if (layer.status === Image.Error) {
             loading = -1;
-            displayed = -1;
+            if (request.preview && request.item.card && request.item.card !== request.source) {
+                requestArtwork(request.item, true, request.duration, true);
+            } else {
+                displayed = -1;
+                commitArtwork(request, "");
+            }
+        }
+    }
+
+    component BackdropLayer: Image {
+        id: layer
+        required property int index
+        anchors.fill: parent
+        fillMode: Image.PreserveAspectCrop
+        asynchronous: true
+        sourceSize.width: 1280
+        transformOrigin: Item.Right
+        visible: hero.displayed >= 0 && status === Image.Ready
+        opacity: 0
+
+        function finishFade() {
+            fadeIn.stop();
+            opacity = 1;
+        }
+
+        function reveal() {
+            fadeIn.stop();
+            opacity = 0;
+            fadeIn.restart();
+            pushIn.restart();
+        }
+
+        onStatusChanged: hero.acceptArtwork(index, layer)
+        NumberAnimation on opacity {
+            id: fadeIn
+            running: false
+            to: 1
+            duration: hero.backdropFadeDuration
+            easing.type: Easing.InOutQuad
+        }
+        NumberAnimation on scale {
+            id: pushIn
+            running: false
+            from: 1.0
+            to: 1.05
+            duration: 12000
+            easing.type: Easing.OutQuad
         }
     }
 
@@ -264,44 +340,10 @@ FocusScope {
         Repeater {
             id: layers
             model: 2
-            delegate: Image {
-                id: layer
-                required property int index
-                anchors.fill: parent
-                fillMode: Image.PreserveAspectCrop
-                asynchronous: true
-                sourceSize.width: 1280
-                transformOrigin: Item.Right
-                visible: hero.displayed >= 0 && status === Image.Ready
-                opacity: 0
-
-                function reveal() {
-                    fadeIn.stop();
-                    opacity = 0;
-                    fadeIn.restart();
-                    pushIn.restart();
-                }
-                onStatusChanged: hero.acceptArtwork(index, layer)
-                NumberAnimation on opacity {
-                    id: fadeIn
-                    running: false
-                    to: 1
-                    duration: hero.backdropFadeDuration
-                    easing.type: Easing.InOutQuad
-                }
-                NumberAnimation on scale {
-                    id: pushIn
-                    running: false
-                    from: 1.0
-                    to: 1.05
-                    duration: 12000
-                    easing.type: Easing.OutQuad
-                }
-            }
+            delegate: BackdropLayer {}
         }
     }
-    onArtSourceChanged: loadArtwork()
-    Component.onCompleted: loadArtwork()
+    Component.onCompleted: requestArtwork(carouselItem, false, 700)
 
     // ---- Scrims ------------------------------------------------------------
     // Top: keeps the nav bar legible over bright artwork
@@ -376,6 +418,7 @@ FocusScope {
         // Official title logo when the feed has one (like Google TV) ...
         Image {
             id: titleLogo
+            objectName: "heroTitleLogo"
             Layout.preferredWidth: Math.min(textBlock.width * 0.8, implicitWidth * (Layout.preferredHeight / Math.max(1, implicitHeight)))
             Layout.preferredHeight: 128 * hero.u
             Layout.topMargin: 6 * hero.u

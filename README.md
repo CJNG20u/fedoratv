@@ -107,11 +107,13 @@ progress and time left. Long OK or Menu offers **Resume**, **Start Over**, and
 **Remove from Continue Watching**. Removing an item hides that playback record locally.
 It may reappear after an updated play session.
 
-xFlowLab commit `1665d89` stores profile progress in the `progress` table of
-`${XDG_DATA_HOME:-$HOME/.local/share}/xflowlab/xflowlab.sqlite3`. Its registered
-`xflowlab://movie/…` and `xflowlab://series/…` handlers in `src/deep_links.py`
-and `src/window.py` open title details. The current integration requires the
-following upstream changes before the row can appear with live data.
+The companion interface is included in **xFlowLab 1.65.0** source. Install an RPM
+built from that version and launch xFlowLab into the profile you want to use.
+Earlier versions open title details through the existing title links and leave
+Continue Watching hidden. xFlowLab exports titles it can resolve as IMDb or native
+TMDB IDs. Private add-on artwork is omitted.
+
+The version 1 contract is:
 
 1. After activating a profile and after progress changes or remote history syncs,
    atomically publish `xflowlab/fedoratv-playback-v1.json` under
@@ -139,8 +141,7 @@ following upstream changes before the row can appear with live data.
    state before playback starts. Publish the export only when the app handles both
    actions.
 
-Until that xFlowLab interface ships, the row stays hidden. Existing xFlowLab title
-links continue to open details.
+xFlowLab still uses its normal stream selection and parental controls for these requests.
 
 ## Remote control
 

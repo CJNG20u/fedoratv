@@ -236,7 +236,7 @@ def cinemeta_items():
     return merged[:HERO_COUNT + PICKS_COUNT]
 
 
-def title_item(m, source, with_hero_art, catalog_type=""):
+def title_item(m, source, catalog_type=""):
     kind = m.get("type") or catalog_type
     meta_id = str(m.get("id") or "")
     external_ids = m.get("external_ids")
@@ -255,7 +255,7 @@ def title_item(m, source, with_hero_art, catalog_type=""):
     bg = fetch_image(m.get("background", ""), ".jpg", (1280, 720)) if m.get("background") else ""
     logo = fetch_image(m.get("logo", ""), ".png", None, "RGBA") if m.get("logo") else ""
     poster = "" if bg else fetch_image(m.get("poster", ""), ".jpg")
-    card = make_card(m.get("id", m.get("name", "")), m.get("name", ""), bg, logo, poster)
+    card = make_card(f"{kind}|{meta_id}|{m.get('name', '')}", m.get("name", ""), bg, logo, poster)
     if not card:
         return None
     genres = m.get("genres") or []
@@ -271,8 +271,8 @@ def title_item(m, source, with_hero_art, catalog_type=""):
         "provider": source,
         "label": "Trending",
         "overview": " ".join(str(m.get("description") or "").split()),
-        "backdrop": bg if with_hero_art else "",
-        "logo": logo if with_hero_art else "",
+        "backdrop": bg,
+        "logo": logo,
         "card": card,
         # Opens the title page inside Stremio (only used when Stremio is installed)
         "deeplink": (f"stremio:///detail/{urllib.parse.quote(kind, safe='')}/{urllib.parse.quote(meta_id, safe='')}"
@@ -345,7 +345,7 @@ def addon_rows():
             if len(metas) < 3:
                 continue
             with cf.ThreadPoolExecutor(6) as ex:
-                items = [i for i in ex.map(lambda m: title_item(m, man.get("name", "Stremio"), False, ctype), metas) if i]
+                items = [i for i in ex.map(lambda m: title_item(m, man.get("name", ""), ctype), metas) if i]
             title = f"{man.get('name', 'Addon')} · {cat.get('name') or cid}".strip(" ·")
             rows.append({"id": "addon-" + hashlib.sha1((murl + cid).encode()).hexdigest()[:10],
                          "title": title, "kind": "title", "items": items})
@@ -481,7 +481,7 @@ def main():
 
     metas = cinemeta_items()
     with cf.ThreadPoolExecutor(8) as ex:
-        titles = list(ex.map(lambda im: title_item(im[1], "Stremio", im[0] < HERO_COUNT), enumerate(metas)))
+        titles = list(ex.map(lambda meta: title_item(meta, "Cinemeta"), metas))
     titles = [t for t in titles if t]
     hero, picks = titles[:HERO_COUNT], titles[HERO_COUNT:]
 

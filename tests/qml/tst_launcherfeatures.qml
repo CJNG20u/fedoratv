@@ -110,7 +110,7 @@ Item {
             picks.forceActiveFocus();
             keyClick(Qt.Key_Right);
             compare(picks.currentIndex, 1);
-            compare(hero.current.title, "Carousel");
+            tryVerify(() => hero.current && hero.current.title === "Carousel");
             keyClick(Qt.Key_Right);
             compare(picks.currentIndex, 2);
             keyClick(Qt.Key_Return);
@@ -118,7 +118,34 @@ Item {
             tryCompare(hero, "previewItem", picks.model[2]);
             verify(picks.activeFocus);
             hero.forceActiveFocus();
+            tryCompare(hero, "previewItem", null);
             compare(hero.current.title, "Carousel");
+        }
+
+        function test_previewUsesMatchingMetadataAndRecoversMissingBackdrop() {
+            const original = hero.artSource;
+            const card = picks.model[2].backdrop;
+            const fallback = { id: "legacy", title: "Cached title", synopsis: "Cached synopsis",
+                backdrop: "file:///nonexistent/fedoratv-backdrop.jpg", logo: card,
+                card: card };
+            const previousItems = picks.model;
+            picks.model = [fallback];
+            picks.forceActiveFocus();
+            compare(hero.artSource, original);
+            compare(hero.current.title, "Carousel");
+            tryCompare(hero, "previewItem", fallback);
+            compare(hero.artSource, card);
+            compare(hero.current.id, "legacy");
+            compare(hero.current.synopsis, "Cached synopsis");
+            compare(hero.current.logo, fallback.logo);
+            const logo = findChild(hero, "heroTitleLogo");
+            verify(logo);
+            tryCompare(logo, "status", Image.Ready);
+            compare(String(logo.source), card);
+            hero.forceActiveFocus();
+            tryCompare(hero, "artSource", original);
+            compare(hero.current.title, "Carousel");
+            picks.model = previousItems;
         }
 
         function test_longOkOpensContextWithoutPlaying() {
