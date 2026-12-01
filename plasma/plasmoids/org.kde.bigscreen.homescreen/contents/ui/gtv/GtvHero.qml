@@ -206,18 +206,7 @@ FocusScope {
     }
     property string artSource: ""
 
-    // Colour of the artwork (or app icon): tints the no-artwork wash and the page glow
-    // Steam uses the theme accent and never starts an ImageColors worker.
-    property bool dynamicColors: true
-    Loader {
-        id: colors
-        objectName: "colorExtractor"
-        active: hero.dynamicColors
-        sourceComponent: Kirigami.ImageColors {
-            source: hero.artSource ? hero.artSource : (hero.current ? hero.current.icon : "")
-        }
-    }
-    readonly property color accent: colors.item?.dominant.a > 0 ? colors.item.dominant : "#3c4a5f"
+    readonly property color accent: "#3c4a5f"
 
     // ---- Background: accent wash, visible when there is no artwork ---------
     Rectangle {

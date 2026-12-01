@@ -107,7 +107,6 @@ FocusScope {
             cardHeight: Math.round(cardWidth * 9 / 16)
             fillArtwork: true
             glass: true
-            dynamicColors: false
             menuOnHold: true
             text: modelData.name
             subtitle: modelData.installed ? i18n("Installed") : ""
@@ -144,7 +143,6 @@ FocusScope {
         sideMargin: page.host.sideMargin
         overlap: page.featured ? page.host.heroOverlap : 68 * page.host.u
         compactFallback: true
-        dynamicColors: false
         showPreviewTextImmediately: true
         items: page.featured ? [page.heroItem(page.featured)] : [{ title: i18n("Steam"), hideAction: true }]
         previewItems: page.previewRow?.model?.map(app => page.heroItem(app)) || []

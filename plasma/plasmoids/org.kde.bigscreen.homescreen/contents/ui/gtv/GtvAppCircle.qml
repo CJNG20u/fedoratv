@@ -30,11 +30,7 @@ GtvAppTile {
     z: focused ? 10 : 0
     activeFocusOnTab: true
 
-    Kirigami.ImageColors {
-        id: iconColors
-        source: tile.iconSource ?? ""
-    }
-    readonly property color accent: iconColors.dominant.a > 0 ? iconColors.dominant : "#3c4043"
+    readonly property color accent: "#3c4043"
 
     Kirigami.ShadowedRectangle {
         id: circle

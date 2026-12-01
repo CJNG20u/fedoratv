@@ -131,7 +131,6 @@ Item {
             verify(settings.activeFocus);
             keyClick(Qt.Key_Return);
             compare(scene.shortcut, "settings");
-            compare(findChild(hero, "colorExtractor").item, null);
         }
 
         function checkDiscovery(rows, metadata) {
@@ -194,10 +193,8 @@ Item {
                 keyClick(Qt.Key_Right);
                 tryCompare(hero, "artSource", scene.green);
                 compare(hero.current.title, "Minecraft");
-                compare(findChild(hero, "colorExtractor").item, null);
                 const card = row.listView.currentItem;
                 verify(card);
-                compare(findChild(card, "colorExtractor").item, null);
 
                 // Rebind assets as the library refreshes and leave while the preview is pending.
                 scene.cachedArtwork = { minecraft: { description: "Refreshed" } };

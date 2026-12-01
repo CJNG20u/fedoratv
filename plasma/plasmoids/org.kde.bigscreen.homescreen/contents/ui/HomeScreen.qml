@@ -1611,7 +1611,6 @@ FocusScope {
             iconSource: modelData.icon
             artworkSource: modelData.dashboard ? (root.fileUrl(modelData.artwork)
                 || root.steamMetadata[modelData.id]?.card || Games.artwork(modelData, "card")) : ""
-            dynamicColors: !modelData.dashboard
             menuOnHold: modelData.dashboard || false
             onActivated: modelData.dashboard ? root.activateGame(modelData, searchTile) : root.openApp(modelData)
             onMenuRequested: modelData.dashboard ? root.openGameActions(modelData, searchTile)

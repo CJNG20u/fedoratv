@@ -60,12 +60,20 @@ Item {
         sideMargin: 30
         posterWidth: 180
         posterHeight: 100
+        apps: [{ name: "Moonlight", icon: "input-gamepad" }, { name: "Calculator", icon: "accessories-calculator" }]
+        appDelegate: Gtv.GtvCard {
+            required property var modelData
+            text: modelData.name
+            iconSource: modelData.icon
+            onActivated: scene.launched = modelData.name
+        }
         request: (provider, term, done) => {
             const token = provider + ":" + term;
             scene.requests.push({ token: token, done: done });
             return token;
         }
         cancel: token => scene.canceled.push(token)
+        ensureVisible: (flick, row, inset) => { flick.contentY = Math.max(0, row.y - inset); }
     }
 
     Gtv.GtvHomeDialog {
@@ -224,6 +232,26 @@ Item {
             update.close();
             tryVerify(() => !update.opened);
             verify(picks.activeFocus);
+        }
+
+        function test_applicationSearchUsesSharedCard() {
+            search.visible = true;
+            search.focusFirst();
+            const query = search.sections()[0];
+            query.text = "moon";
+            const apps = search.sections().find(row => row.title === "Applications");
+            verify(apps);
+            compare(apps.count, 1);
+            apps.forceActiveFocus();
+            keyClick(Qt.Key_Return);
+            compare(scene.launched, "Moonlight");
+            query.text = "calc";
+            tryVerify(() => apps.listView.currentItem?.text === "Calculator");
+            apps.forceActiveFocus();
+            keyClick(Qt.Key_Return);
+            compare(scene.launched, "Calculator");
+            query.clear();
+            search.visible = false;
         }
 
         function test_searchDebouncesAndCancelsStaleResults() {

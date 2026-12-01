@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 import importlib
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -10,6 +11,52 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 playback = importlib.import_module("fedoratv-history")
 search = importlib.import_module("fedoratv-search")
 update = importlib.import_module("fedoratv-update")
+prepare = importlib.import_module("prepare-homescreen")
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class HomescreenStabilityTests(unittest.TestCase):
+    def test_no_native_color_extractors_in_fedoratv_qml(self):
+        paths = list((ROOT / "plasma").rglob("*.qml"))
+        self.assertTrue(paths)
+        for path in paths:
+            with self.subTest(path=path.relative_to(ROOT)):
+                self.assertNotRegex(path.read_text(), r"\bImageColors\b")
+
+    def test_stage_removes_stock_extractors_and_update_discards_stale_qml(self):
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            staged = parent / "stage"
+            staged.mkdir()
+            for filename, palette_id, props in (
+                ("StartupFeedbackWindow.qml", "colorGenerator", "source: icon.source"),
+                ("IconDelegate.qml", "imagePalette", "readonly property bool useColors: true"),
+            ):
+                (staged / filename).write_text(
+                    f"Item {{\n    Kirigami.ImageColors {{\n        id: {palette_id}\n"
+                    f"        {props}\n    }}\n}}\n")
+            installed = parent / "installed"
+            installed.mkdir()
+            stale = installed / "Stale.qml"
+            stale.write_text("Item { Kirigami.ImageColors {} }")
+            settings = parent / "settings"
+            settings.write_text("preserved")
+
+            prepare.prepare(staged)
+            update.replace(staged, installed)
+            self.assertFalse(stale.exists())
+            self.assertEqual(settings.read_text(), "preserved")
+            for path in installed.rglob("*.qml"):
+                self.assertNotRegex(path.read_text(), r"\bImageColors\b")
+                self.assertIn("readonly property color dominant:", path.read_text())
+
+    def test_stage_rejects_unknown_extractor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            staged = Path(directory)
+            (staged / "Unknown.qml").write_text("Item { Alias.ImageColors {} }")
+            with self.assertRaisesRegex(ValueError, re.escape("Unknown.qml")):
+                prepare.prepare(staged)
+
 
 
 class PlaybackTests(unittest.TestCase):

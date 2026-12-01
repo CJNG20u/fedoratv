@@ -90,6 +90,7 @@ stage_package() {
     [ -d "$STOCK" ] || die "Plasma Bigscreen is not installed (missing $STOCK)."
     cp -a "$STOCK" "$stage"
     cp -a "$SRC/plasma/plasmoids/$PKGID/." "$stage/"
+    python3 "$SRC/scripts/prepare-homescreen.py" "$stage" || die "Could not prepare crash-safe homescreen QML."
     printf 'fedoratv\n' > "$stage/contents/ui/gtv/.fedoratv"
     say "Validating QML with qmllint…"
     bash "$SRC/scripts/validate.sh" --syntax-only "$stage" || die "QML validation failed."
