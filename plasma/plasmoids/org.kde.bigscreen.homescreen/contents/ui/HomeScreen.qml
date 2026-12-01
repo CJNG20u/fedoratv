@@ -513,6 +513,26 @@ FocusScope {
     property bool steamLaunchPending: false
     property bool steamPersonalBusy: false
     property bool steamPublicBusy: false
+    property var steamPublicIssues: ({})
+    property string steamPublicRequest: ""
+    readonly property string steamFeedStatus: {
+        const hasCache = Object.values(steamPublic).some(row => row.length);
+        const issues = Object.values(steamPublicIssues);
+        if (steamPublicBusy || !steamPublicTime) {
+            return hasCache ? "" : i18n("Loading Steam discovery…");
+        }
+        if (!issues.length) {
+            return hasCache ? "" : i18n("Steam returned no discovery games.");
+        }
+        if (issues.every(issue => issue === "network")) {
+            return hasCache ? i18n("Steam is offline. Showing saved discovery games.")
+                : i18n("Steam is offline. Check your connection and retry.");
+        }
+        const sources = [steamPublicIssues.store ? i18n("Store") : "",
+            steamPublicIssues.charts ? i18n("Charts") : ""].filter(Boolean).join(", ");
+        return sources ? i18n("Steam discovery could not refresh: %1.", sources)
+            : i18n("Steam discovery helper failed. Retry to reload the feeds.");
+    }
     property int steamAccountRevision: 0
     property double steamPublicTime: 0
     property double steamPersonalTime: 0
@@ -527,9 +547,9 @@ FocusScope {
     readonly property var gameLibrary: steamDashboard.all
     readonly property bool hasSteam: (steamLocal.clients || []).length > 0
     readonly property var steamShortcuts: [
-        hasSteam ? { id: "bigpicture", name: i18n("Open Steam Big Picture"), actionLabel: i18n("Open"), icon: "steam",
+        hasSteam ? { id: "bigpicture", name: i18n("Open Steam Big Picture"), actionLabel: i18n("Open"), icon: "input-gamepad",
             run: () => root.launchSteam("bigpicture") }
-            : { id: "install-steam", name: i18n("Install Steam"), actionLabel: i18n("Open Store"), icon: "steam",
+            : { id: "install-steam", name: i18n("Install Steam"), actionLabel: i18n("Open Store"), icon: "input-gamepad",
                 run: () => root.openSteamStoreInstall() },
         { id: "steam-settings", name: i18n("Steam settings"), icon: "configure",
             run: target => root.openSteamSettings(target) }
@@ -565,13 +585,19 @@ FocusScope {
         var now = Date.now();
         if (!steamPublicBusy && (force || now - steamPublicTime > 30 * 60 * 1000)) {
             steamPublicBusy = true;
+            steamFeedDeadline.restart();
+            var coldStart = !steamPublicTime;
             steamPublicTime = now;
-            steamRequest(["public"], result => {
-                steamPublicBusy = false;
-                if (!result.error && JSON.stringify(result) !== JSON.stringify(steamPublic)) {
-                    steamPublic = result;
-                }
-            });
+            if (coldStart) {
+                steamPublicRequest = steamRequest(["public", "cache"], result => {
+                    if (result.rows && !Object.keys(steamPublic).length) {
+                        steamPublic = result.rows;
+                    }
+                    fetchSteamPublic(force);
+                });
+            } else {
+                fetchSteamPublic(force);
+            }
         }
         if (!steamPersonalBusy && (force || now - steamPersonalTime > 30 * 60 * 1000)) {
             var revision = steamAccountRevision;
@@ -588,19 +614,52 @@ FocusScope {
             });
         }
     }
+    function fetchSteamPublic(force) {
+        steamPublicRequest = steamRequest(force ? ["public", "refresh"] : ["public"], result => {
+            steamFeedDeadline.stop();
+            steamPublicRequest = "";
+            steamPublicBusy = false;
+            steamPublicIssues = result.issues || { helper: "error" };
+            if (result.rows) {
+                var rows = Object.assign({}, steamPublic, result.rows);
+                if (JSON.stringify(rows) !== JSON.stringify(steamPublic)) {
+                    steamPublic = rows;
+                }
+            }
+        });
+    }
+    Timer {
+        id: steamFeedDeadline
+        interval: 30000
+        onTriggered: {
+            root.cancelCommand(root.steamPublicRequest);
+            root.steamPublicRequest = "";
+            root.steamPublicBusy = false;
+            root.steamPublicIssues = { helper: "timeout" };
+        }
+    }
     function loadSteamArtwork(app) {
         steamArtworkNext = app;
         if (steamArtworkBusy || !app?.appid || steamMetadata[app.id]) {
             return;
         }
         steamArtworkBusy = true;
-        const localKeys = ["backdrop", "logo", "card", "portrait"].filter(key => app[key]);
+        const localKeys = ["backdrop", "logo", "card", "portrait"].filter(key => {
+            var url = app[key] || "";
+            return url.startsWith("file:") && (key === "card" || key === "portrait"
+                || url.includes("/appcache/librarycache/") || url.includes("_2x."));
+        });
         steamRequest(["assets", app.appid].concat(localKeys), result => {
             steamArtworkBusy = false;
             if (steamArtworkNext?.id === app.id) {
                 if (!result.error && Object.keys(result).length) {
                     var entries = Object.entries(steamMetadata).slice(-47);
-                    steamMetadata = Object.fromEntries(entries.concat([[app.id, result]]));
+                    var metadata = {};
+                    for (var entry of entries) {
+                        metadata[entry[0]] = entry[1];
+                    }
+                    metadata[app.id] = result;
+                    steamMetadata = metadata;
                 }
             } else {
                 loadSteamArtwork(steamArtworkNext);
@@ -1909,7 +1968,7 @@ FocusScope {
                             { label: i18n("Series player"), icon: "video-x-generic", action: "seriesPlayer" },
                             { label: i18n("YouTube player"), icon: "video-x-generic", action: "youtubePlayer" },
                             { label: i18n("YouTube recommendations"), icon: "view-list-video", action: "youtubeSettings" },
-                            { label: i18n("Steam"), icon: "steam", action: "steamSettings" },
+                            { label: i18n("Steam"), icon: "input-gamepad", action: "steamSettings" },
                             { label: i18n("Customize Home"), icon: "configure", action: "customizeHome" },
                             { label: i18n("Weather"),       icon: "weather-few-clouds",             action: "weather" },
                             { label: i18n("Wi-Fi"),         icon: "network-wireless",               action: "kcm_mediacenter_wifi" },
@@ -1991,6 +2050,10 @@ FocusScope {
             rows: root.steamDashboard.rows
             commands: root.steamShortcuts
             metadata: root.steamMetadata
+            featuredGames: root.steamDashboard.featured
+            feedStatus: root.steamFeedStatus
+            retryDiscovery: Object.keys(root.steamPublicIssues).length > 0 && !root.steamPublicBusy
+            onRetryRequested: root.refreshSteam(true)
         }
 
         GtvMusicPage {

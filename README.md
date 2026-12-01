@@ -201,7 +201,9 @@ using the desktop dialog. Use **Test Connection**, **Refresh Library** or
 user-only file under `$XDG_CONFIG_HOME/fedoratv/steam.json` (defaults to
 `~/.config/fedoratv/steam.json`). Steam privacy settings govern access to owned
 and recently played titles. The installed library, non-Steam shortcuts and
-public feeds work without account credentials. Cached data is reused offline
+public feeds work without Steam installed or account credentials. The Steam tab
+uses a featured Steam title when discovery is available. If Store or Charts
+requests fail, **Retry discovery** appears beside the Steam shortcuts. Cached data is reused offline
 when available. Prices use Steam's formatted currency for the system locale's
 country and can differ from the country used by your Steam account.
 

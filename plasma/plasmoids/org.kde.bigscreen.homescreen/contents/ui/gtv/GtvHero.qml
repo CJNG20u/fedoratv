@@ -40,6 +40,8 @@ FocusScope {
     property int previewIndex: -1
     property var previewItem: null
     property bool showPreviewTextImmediately: false
+    property bool compactFallback: false
+    readonly property bool compactPreview: compactFallback && !artSource
     property int backdropFadeDuration: 700
     property var previewDetails: item => ""
     readonly property var carouselItem: items.length ? items[Math.min(index, items.length - 1)] : null
@@ -227,7 +229,7 @@ FocusScope {
         }
     }
     Kirigami.Icon {
-        visible: !hero.artSource && !!hero.current
+        visible: !hero.compactFallback && !hero.artSource && !!hero.current
         anchors {
             right: parent.right
             rightMargin: hero.sideMargin + 40 * hero.u
@@ -462,16 +464,27 @@ FocusScope {
             sourceSize.height: hero.showPreviewTextImmediately ? Math.ceil(128 * hero.u * Screen.devicePixelRatio) : 256
         }
         // ... otherwise the title: large, regular weight. 76px at 1080p = 38sp (TV: 1sp = 2px)
-        QQC2.Label {
+        RowLayout {
             Layout.fillWidth: true
             visible: !titleLogo.visible
-            text: hero.current ? hero.current.title : ""
-            color: "white"
-            font.pixelSize: 76 * hero.u
-            font.weight: Font.Normal
-            font.letterSpacing: -0.6 * hero.u
-            elide: Text.ElideRight
-            maximumLineCount: 1
+            spacing: 16 * hero.u
+
+            Kirigami.Icon {
+                visible: hero.compactPreview && !!hero.current?.icon
+                source: visible ? hero.current.icon : ""
+                Layout.preferredWidth: 48 * hero.u
+                Layout.preferredHeight: 48 * hero.u
+            }
+            QQC2.Label {
+                Layout.fillWidth: true
+                text: hero.current ? hero.current.title : ""
+                color: "white"
+                font.pixelSize: (hero.compactPreview ? 44 : 76) * hero.u
+                font.weight: Font.Normal
+                font.letterSpacing: -0.6 * hero.u
+                elide: Text.ElideRight
+                maximumLineCount: 1
+            }
         }
         // Single-line "Trending | ..." synopsis
         QQC2.Label {
@@ -481,12 +494,13 @@ FocusScope {
             color: Qt.rgba(1, 1, 1, 0.80)
             font.pixelSize: 21 * hero.u
             elide: Text.ElideRight
-            maximumLineCount: 1
-            wrapMode: Text.NoWrap
+            maximumLineCount: hero.compactFallback ? 2 : 1
+            wrapMode: hero.compactFallback ? Text.WordWrap : Text.NoWrap
         }
 
         // "Watch" button carries the hero's focus ring (OK = open, Menu = more)
         Row {
+            visible: !hero.compactFallback || (!!hero.current && !hero.current.hideAction)
             Layout.topMargin: 12 * hero.u
             spacing: 18 * hero.u
 
@@ -573,7 +587,7 @@ FocusScope {
             return true;
         }
         const position = heroAction.mapFromItem(hero, point.position);
-        return heroAction.contains(position);
+        return heroAction.visible && heroAction.contains(position);
     }
 
     TapHandler {

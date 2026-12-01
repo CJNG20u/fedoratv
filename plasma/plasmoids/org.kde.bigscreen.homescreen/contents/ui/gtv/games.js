@@ -78,7 +78,7 @@ function normalize(value) {
 }
 
 function rowKeys() {
-    return ["favorites", "recent", "installed", "other", "streaming", "owned",
+    return ["favorites", "recent", "installed", "streaming", "other", "owned",
         "popular", "top_sellers", "specials", "new_releases"];
 }
 
@@ -117,7 +117,16 @@ function dashboard(apps, local, personal, feeds, settings) {
         key, items: Array.from(new Map(rows[key].filter(app => app.name && !settings.hidden.includes(app.id))
             .map(app => [app.id, app])).values())
     })).filter(row => row.items.length);
-    return { rows: ordered, all: Array.from(all.values()).filter(app => app.name && !settings.hidden.includes(app.id)) };
+    const featuredById = new Map();
+    for (const key of ["popular", "top_sellers", "specials", "new_releases", "installed"]) {
+        for (const app of rows[key]) {
+            if (app.name && !settings.hidden.includes(app.id)) {
+                featuredById.set(app.id, app);
+            }
+        }
+    }
+    const featured = Array.from(featuredById.values());
+    return { rows: ordered, featured, all: Array.from(all.values()).filter(app => app.name && !settings.hidden.includes(app.id)) };
 }
 
 function artwork(app, key) {

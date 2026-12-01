@@ -4,17 +4,26 @@ import QtQuick.Controls as Controls
 import QtQuick.Layouts
 import QtTest
 import "../../plasma/plasmoids/org.kde.bigscreen.homescreen/contents/ui/gtv" as Gtv
+import "../../plasma/plasmoids/org.kde.bigscreen.homescreen/contents/ui/gtv/games.js" as Games
 
 Item {
     id: scene
     width: 960
     height: 720
     readonly property real u: 1
-    readonly property real cardW: 200
-    readonly property real cardH: 112
+    readonly property real posterW: 200
+    readonly property real posterSpacing: 20
+    readonly property real heroOverlap: 95
+    readonly property real contentTop: 82
     readonly property real sideMargin: 35
     readonly property real heroH: 440
-    readonly property var steamRowTitles: ({ other: "Other Games" })
+    readonly property var steamRowTitles: ({ other: "Other Games", popular: "Popular on Steam",
+        top_sellers: "Top Sellers", specials: "Special Offers", new_releases: "New Releases" })
+    property var publicRows: ({})
+    property string feedStatus: "Loading Steam discovery…"
+    property bool retryDiscovery: false
+    property string shortcut: ""
+    readonly property var dashboard: Games.dashboard([], [], {}, publicRows, Games.normalize({}))
     property string launched: ""
     property string details: ""
     property Item returnFocus
@@ -53,9 +62,16 @@ Item {
             id: page
             active: scene.currentPage === 1
             host: scene
-            commands: [{ id: "install", name: "Install Steam", run: () => {} }]
-            rows: scene.gameRows
+            commands: [
+                { id: "install", name: "Install Steam", icon: "input-gamepad", run: () => { scene.shortcut = "install"; } },
+                { id: "settings", name: "Steam Settings", icon: "configure", run: () => { scene.shortcut = "settings"; } }
+            ]
+            rows: scene.gameRows.concat(scene.dashboard.rows)
+            featuredGames: scene.dashboard.featured
             metadata: scene.cachedArtwork
+            feedStatus: scene.feedStatus
+            retryDiscovery: scene.retryDiscovery
+            onRetryRequested: scene.shortcut = "retry"
         }
     }
 
@@ -80,6 +96,10 @@ Item {
             scene.artworkRequests = 0;
             scene.launched = "";
             scene.details = "";
+            scene.publicRows = {};
+            scene.feedStatus = "Loading Steam discovery…";
+            scene.retryDiscovery = false;
+            scene.shortcut = "";
         }
 
         function test_coldStartupAndMissingSteam() {
@@ -100,8 +120,61 @@ Item {
             tryCompare(page, "status", Loader.Ready);
             const hero = findChild(page, "steamHero");
             verify(page.focusFirst());
-            compare(hero.current.title, "Install Steam");
+            compare(hero.current.title, "Steam");
+            const install = findChild(page, "steamShortcut-install");
+            const settings = findChild(page, "steamShortcut-settings");
+            verify(install.visible && install.width > 0 && install.activeFocus);
+            verify(settings.visible && settings.width > 0);
+            keyClick(Qt.Key_Return);
+            compare(scene.shortcut, "install");
+            keyClick(Qt.Key_Right);
+            verify(settings.activeFocus);
+            keyClick(Qt.Key_Return);
+            compare(scene.shortcut, "settings");
             compare(findChild(hero, "colorExtractor").item, null);
+        }
+
+        function checkDiscovery(rows, metadata) {
+            scene.currentPage = 1;
+            tryCompare(page, "status", Loader.Ready);
+            scene.gameRows = [{ key: "other", items: [{ id: "mahjong", name: "Mahjong", icon: "applications-games" }] }];
+            scene.cachedArtwork = metadata;
+            scene.publicRows = rows;
+            const hero = findChild(page, "steamHero");
+            const featured = rows.popular[0];
+            const info = metadata["steam_app_" + featured.appid];
+            tryCompare(hero, "artSource", info.backdrop);
+            compare(hero.current.title, featured.name);
+            compare(hero.current.synopsis, info.description);
+            tryCompare(findChild(hero, "heroTitleLogo"), "status", Image.Ready);
+            verify(page.focusFirst());
+            keyClick(Qt.Key_Down);
+            verify(findChild(page, "steamShortcut-install").activeFocus);
+            for (const key of ["popular", "top_sellers", "specials", "new_releases"]) {
+                const row = findChild(page, "steamRow-" + key);
+                verify(row && row.visible && row.count > 0);
+            }
+        }
+
+        function test_discoveryArrivesAfterLocalRows() {
+            const example = { appid: "620", name: "Portal 2", card: scene.red };
+            scene.feedStatus = "";
+            checkDiscovery({ popular: [example], top_sellers: [example], specials: [example], new_releases: [example] },
+                { steam_app_620: { backdrop: scene.green, logo: scene.red, description: "Example description" } });
+        }
+
+        function test_offlineDiscoveryRetry() {
+            scene.feedStatus = "Steam is offline. Check your connection and retry.";
+            scene.retryDiscovery = true;
+            scene.currentPage = 1;
+            verify(page.focusFirst());
+            compare(findChild(page, "steamFeedStatus").text, scene.feedStatus);
+            keyClick(Qt.Key_Right);
+            keyClick(Qt.Key_Right);
+            verify(findChild(page, "steamShortcut-retry-discovery").activeFocus);
+            keyClick(Qt.Key_Return);
+            compare(scene.shortcut, "retry");
+            verify(findChild(page, "steamShortcut-install").activeFocus);
         }
 
         function test_repeatedArtworkAndTabChanges() {
@@ -147,8 +220,7 @@ Item {
             verify(hero);
             verify(row);
             verify(page.focusFirst());
-            compare(hero.current.title, "Moonlight");
-            keyClick(Qt.Key_Down);
+            compare(hero.current.title, "Steam");
             keyClick(Qt.Key_Down);
             keyClick(Qt.Key_Down);
             verify(row.activeFocus);

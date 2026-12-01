@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -105,11 +106,11 @@ class SteamTests(unittest.TestCase):
 
     def test_cache_falls_back_offline_and_artwork_keeps_original_bytes(self):
         artwork = b"original image bytes"
-        with patch.object(steam, "fetch", side_effect=[OSError(), artwork]) as fetch:
+        with patch.object(steam, "fetch", side_effect=[OSError(), OSError(), artwork]) as fetch:
             url = steam.cache_art("620", "backdrop", steam.ASSETS["backdrop"])
         self.assertTrue(url.endswith("library_hero.png"))
         self.assertEqual((steam.CACHE / "620-library_hero.png").read_bytes(), artwork)
-        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(fetch.call_count, 3)
         with patch.object(steam, "fetch", side_effect=OSError("offline")):
             self.assertEqual(steam.cache_art("620", "backdrop", steam.ASSETS["backdrop"]), url)
             self.assertEqual(steam.cache_art("620", "logo", steam.ASSETS["logo"]), "")
@@ -120,6 +121,52 @@ class SteamTests(unittest.TestCase):
 
         self.assertEqual(steam.cached("sample", 0, offline), {"description": "Saved"})
         self.assertEqual(steam.cached("absent", 0, offline), {})
+
+    def test_public_discovery_survives_independent_store_and_chart_failures(self):
+        capsule = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/620/hash/header.jpg"
+        entry = {"id": 620, "name": "Portal 2", "type": 0, "header_image": capsule}
+        payload = {key: {"items": [entry, entry]} for key in ("top_sellers", "specials", "new_releases")}
+
+        def fetch(url, query=None, image=False):
+            if url.endswith("featuredcategories"):
+                return payload
+            if "ISteamChartsService" in url:
+                return {"response": {"ranks": [{"appid": 620}]}}
+            return {"620": {"success": True, "data": {"name": "Portal 2", "type": "game", "header_image": capsule}}}
+
+        with patch.object(steam, "fetch", side_effect=fetch):
+            live = steam.public("refresh")
+        self.assertEqual(set(live["rows"]), {"popular", "top_sellers", "specials", "new_releases"})
+        self.assertEqual(live["rows"]["new_releases"], [{"appid": "620", "name": "Portal 2", "card": capsule}])
+        self.assertEqual(live["issues"], {})
+        with patch.object(steam, "fetch", side_effect=URLError("offline")) as request:
+            self.assertEqual(steam.public("cache"), live)
+            request.assert_not_called()
+            offline = steam.public("refresh")
+        self.assertEqual(offline["rows"], live["rows"])
+        self.assertEqual(offline["issues"], {"charts": "network", "store": "network"})
+
+        def store_only(url, *args):
+            if "ISteamChartsService" in url:
+                raise HTTPError(url, 503, "Unavailable", {}, None)
+            return {"specials": {"items": []}, "top_sellers": payload["top_sellers"]}
+
+        with patch.object(steam, "fetch", side_effect=store_only):
+            partial = steam.public("refresh")
+        self.assertEqual(partial["rows"]["specials"], [])
+        self.assertEqual(partial["rows"]["popular"], live["rows"]["popular"])
+        self.assertEqual(partial["rows"]["new_releases"], live["rows"]["new_releases"])
+        self.assertEqual(partial["issues"], {"store": "partial", "charts": "http-503"})
+
+    def test_official_hashed_header_fallback_is_cached(self):
+        capsule = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/620/hash/header.jpg"
+        with patch.object(steam, "details", return_value={"header": capsule}), \
+                patch.object(steam, "cache_art", return_value=""), \
+                patch.object(steam, "fetch", return_value=b"image") as fetch:
+            result = steam.assets("620", ["backdrop", "logo", "portrait"])
+        fetch.assert_called_once_with(capsule, image=True)
+        self.assertTrue(result["card"].endswith("620-header.jpg"))
+        self.assertEqual((steam.CACHE / "620-header.jpg").read_bytes(), b"image")
 
     def test_private_account_and_credential_permissions(self):
         steam.atomic(steam.CONFIG, json.dumps({"user": "76561198000000000", "key": "example"}).encode())

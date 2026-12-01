@@ -15,6 +15,7 @@ GtvAppTile {
 
     property string text
     property url artworkSource
+    property bool fillArtwork: false
     property string statusLine
     property string subtitle
     property var iconSource            // icon name string or QIcon
@@ -97,11 +98,12 @@ GtvAppTile {
         Image {
             id: artwork
             anchors.fill: parent
-            anchors.margins: 4 * card.u
+            anchors.margins: card.fillArtwork ? 0 : 4 * card.u
             source: card.artworkSource
             asynchronous: true
             visible: status === Image.Ready
-            fillMode: Image.PreserveAspectFit
+            fillMode: card.fillArtwork ? Image.PreserveAspectCrop : Image.PreserveAspectFit
+            clip: card.fillArtwork
             sourceSize.width: Math.round(card.cardWidth * 2)
             sourceSize.height: Math.round(card.cardHeight * 2)
         }

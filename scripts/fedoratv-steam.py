@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
@@ -29,8 +29,8 @@ CDN = "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps"
 LIMIT = 8 * 1024 * 1024
 TOKEN = re.compile(r'\s+|//[^\n]*|"(?:\\.|[^"\\])*"|[{}]|[^\s"{}]+')
 ASSETS = {
-    "backdrop": ("library_hero.jpg", "library_hero.png"),
-    "logo": ("logo.png",),
+    "backdrop": ("library_hero_2x.jpg", "library_hero.jpg", "library_hero.png"),
+    "logo": ("logo_2x.png", "logo.png"),
     "card": ("header.jpg",),
     "portrait": ("library_600x900.jpg",),
 }
@@ -159,7 +159,7 @@ def local_art(root, appid):
     directory = root / "appcache/librarycache"
     art = {}
     for key, names in ASSETS.items():
-        for name in (("library_hero_2x.jpg",) if key == "backdrop" else ()) + names:
+        for name in names:
             candidates = [directory / f"{appid}_{name}", directory / appid / name]
             candidates.extend(sorted((directory / appid).glob(f"*/{name}")))
             image = next((path for path in candidates if path.is_file()), None)
@@ -275,36 +275,117 @@ def clean(text):
     return html.unescape(re.sub(r"<[^>]*>", " ", text)).strip() if isinstance(text, str) else ""
 
 
+def steam_art_url(url, appid):
+    if not isinstance(url, str):
+        return ""
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return ""
+    if (parsed.scheme == "https" and parsed.netloc in {
+            "shared.akamai.steamstatic.com", "shared.fastly.steamstatic.com",
+            "cdn.akamai.steamstatic.com", "cdn.cloudflare.steamstatic.com",
+    } and f"/apps/{appid}/" in parsed.path):
+        return url
+    return ""
+
+
 def store_rows():
     country = region()
-
-    def featured():
-        payload = fetch(STORE + "/api/featuredcategories", {"cc": country} if country else None)
-        result = {}
-        for key in ("top_sellers", "specials", "new_releases"):
-            items = payload.get(key, {}).get("items")
-            if not isinstance(items, list):
+    payload = fetch(STORE + "/api/featuredcategories", {"cc": country} if country else None)
+    result = {}
+    for key in ("top_sellers", "specials", "new_releases"):
+        section = payload.get(key)
+        items = section.get("items") if isinstance(section, dict) else None
+        if not isinstance(items, list):
+            continue
+        row = {}
+        for item in items[:40]:
+            if (not isinstance(item, dict) or not valid_app(item.get("id"))
+                    or not isinstance(item.get("name"), str) or not item["name"].strip()
+                    or item.get("type") != 0 or item["id"] in (4165890, 4165900, 4165910)):
                 continue
-            result[key] = []
-            for item in items[:40]:
-                if (not isinstance(item, dict) or not valid_app(item.get("id"))
-                        or not isinstance(item.get("name"), str) or item.get("type") != 0
-                        or "/hardware/" in str(item.get("header_image", ""))):
-                    continue
-                result[key].append({"appid": str(item["id"]), "name": item["name"]})
-        if not result:
-            raise ValueError("No featured categories")
-        return result
-
-    return cached("store-" + (country or "default"), 6 * 3600, featured)
+            appid = str(item["id"])
+            card = steam_art_url(item.get("large_capsule_image"), appid) or steam_art_url(item.get("header_image"), appid)
+            row[appid] = {"appid": appid, "name": item["name"]}
+            if card:
+                row[appid]["card"] = card
+        result[key] = list(row.values())
+    if not result:
+        raise ValueError("No featured categories")
+    return result
 
 
-def popular():
-    def load():
-        ranks = fetch(API + "/ISteamChartsService/GetMostPlayedGames/v1/")["response"]["ranks"]
-        return {"popular": [{"appid": str(item["appid"])} for item in ranks[:25]
-                            if valid_app(item.get("appid"))]}
-    return cached("popular", 6 * 3600, load)
+def popular(known):
+    ranks = fetch(API + "/ISteamChartsService/GetMostPlayedGames/v1/")["response"]["ranks"]
+    ids = list(dict.fromkeys(str(item["appid"]) for item in ranks[:25]
+                             if isinstance(item, dict) and valid_app(item.get("appid"))))
+    unresolved = [appid for appid in ids if appid not in known][:12]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as lookup:
+        for appid, metadata in zip(unresolved, lookup.map(details, unresolved)):
+            if metadata.get("type") == "game":
+                known[appid] = {"appid": appid, "name": metadata["name"],
+                                "card": metadata.get("header", "")}
+    if not any(appid in known for appid in ids):
+        raise ValueError("No Steam chart games with names")
+    return {"popular": [known[appid] for appid in ids if appid in known]}
+
+
+def read_public_rows(path):
+    return {key: [item for item in row if isinstance(item, dict) and valid_app(item.get("appid"))
+                  and isinstance(item.get("name"), str) and item["name"].strip()]
+            for key, row in read_json(path).items()
+            if key in ("popular", "top_sellers", "specials", "new_releases") and isinstance(row, list)}
+
+
+def public_source(path, load, mode, previous=None):
+    old = read_public_rows(path) or previous or {}
+    if mode == "cache":
+        return old, ""
+    try:
+        if mode != "refresh" and old and time.time() - path.stat().st_mtime < 6 * 3600:
+            return old, ""
+    except OSError:
+        pass
+    try:
+        fresh = load()
+    except HTTPError as error:
+        return old, f"http-{error.code}"
+    except (URLError, OSError):
+        return old, "network"
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return old, "format"
+    current = old | fresh
+    try:
+        # Preserve the old cache's age when Steam returned a partial response.
+        if len(fresh) == len(current):
+            atomic(path, json.dumps(current).encode())
+    except OSError:
+        return current, "cache"
+    return current, "partial" if set(current) != set(fresh) else ""
+
+
+def public(mode=""):
+    country = region() or "default"
+    name = f"store-{country}.json"
+    store_path, chart_path = CACHE / f"public-{name}", CACHE / f"charts-{country}.json"
+    old_store = read_public_rows(CACHE / name)
+    # The chart can use names from the previous store cache while the new one loads.
+    known = {item["appid"]: item for row in (read_public_rows(store_path) or old_store).values() for item in row}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        store = pool.submit(public_source, store_path, store_rows, mode, old_store)
+        charts = pool.submit(public_source, chart_path, lambda: popular(known), mode)
+        stores, store_issue = store.result()
+        ranks, chart_issue = charts.result()
+    rows = stores | ranks
+    for row in rows.values():
+        for item in row:
+            item.update(disk_art(item["appid"]))
+    issues = {source: issue for source, issue in (("store", store_issue), ("charts", chart_issue)) if issue}
+    if mode != "cache" and not all(key in rows for key in ("top_sellers", "specials", "new_releases")):
+        issues.setdefault("store", "partial")
+    prune()
+    return {"rows": rows, "issues": issues}
 
 
 def details(appid):
@@ -321,7 +402,8 @@ def details(appid):
         price = value.get("price_overview") or {}
         result = {"name": value["name"], "type": value.get("type"), "description": clean(value.get("short_description")),
                   "genre": ", ".join(item["description"] for item in value.get("genres", [])),
-                  "release": value.get("release_date", {}).get("date", "")}
+                  "release": value.get("release_date", {}).get("date", ""),
+                  "header": steam_art_url(value.get("header_image"), appid)}
         if country and price.get("currency") and price.get("final_formatted"):
             result["price"] = price["final_formatted"] + " " + price["currency"]
             result["discount"] = number(price.get("discount_percent"))
@@ -342,6 +424,7 @@ def disk_art(appid):
 
 
 def cache_art(appid, key, names):
+    missing = 0
     for name in names:
         path = CACHE / f"{appid}-{name}"
         if path.is_file():
@@ -350,25 +433,28 @@ def cache_art(appid, key, names):
             except OSError:
                 pass
             return path.as_uri()
-    miss = CACHE / f"{appid}-{key}.missing"
-    try:
-        if time.time() - miss.stat().st_mtime < 24 * 3600:
-            return ""
-    except OSError:
-        pass
-    missing = 0
-    for name in names:
+        miss = path.with_name(path.name + ".missing")
         try:
-            path = CACHE / f"{appid}-{name}"
+            if time.time() - miss.stat().st_mtime < 24 * 3600:
+                missing += 1
+                continue
+        except OSError:
+            pass
+        try:
             atomic(path, fetch(f"{CDN}/{appid}/{name}", image=True))
             return path.as_uri()
         except HTTPError as error:
-            missing += error.code in (403, 404)
+            if error.code in (403, 404):
+                missing += 1
+                try:
+                    atomic(miss, b"")
+                except OSError:
+                    pass
         except (OSError, ValueError):
             continue
     if missing == len(names):
         try:
-            atomic(miss, b"")
+            atomic(CACHE / f"{appid}-{key}.missing", b"")
         except OSError:
             pass
     return ""
@@ -381,6 +467,16 @@ def assets(appid, present):
         artwork = {key: pool.submit(cache_art, appid, key, ASSETS[key]) for key in keys}
         result = metadata.result()
         result.update({key: future.result() for key, future in artwork.items() if future.result()})
+    if "card" in keys and not result.get("card") and result.get("header"):
+        try:
+            path = CACHE / f"{appid}-header.jpg"
+            atomic(path, fetch(result["header"], image=True))
+            result["card"] = path.as_uri()
+        except (OSError, ValueError):
+            pass
+    if any(key not in present and key not in result and (CACHE / f"{appid}-{key}.missing").is_file()
+           for key in ("backdrop", "logo")):
+        result["missingHero"] = True
     prune()
     return result
 
@@ -523,26 +619,7 @@ def main(args):
     if action == "launch":
         return {"launched": launch(installations(), value, *args[2:])}
     if action == "public":
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-            featured = pool.submit(store_rows)
-            ranks = pool.submit(popular)
-            feeds = featured.result() | ranks.result()
-            names = {item["appid"]: item["name"] for row in feeds.values()
-                     for item in row if item.get("name")}
-            top = feeds.get("popular", [])
-            unresolved = [item for item in top if item["appid"] not in names][:12]
-            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as lookup:
-                for item, metadata in zip(unresolved, lookup.map(details, [item["appid"] for item in unresolved])):
-                    if metadata.get("type") == "game":
-                        names[item["appid"]] = metadata["name"]
-            for item in top:
-                item["name"] = names.get(item["appid"], "")
-            feeds["popular"] = [item for item in top if item["name"]]
-        prune()
-        for row in feeds.values():
-            for item in row:
-                item.update(disk_art(item["appid"]))
-        return feeds
+        return public(value)
     if action == "personal":
         return personal(refresh=value == "refresh")
     if action == "test":

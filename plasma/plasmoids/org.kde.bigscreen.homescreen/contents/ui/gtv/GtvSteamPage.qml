@@ -3,6 +3,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls as QQC2
 import "games.js" as Games
 
 FocusScope {
@@ -11,6 +12,10 @@ FocusScope {
     required property var rows
     required property var commands
     required property var metadata
+    property var featuredGames: []
+    property string feedStatus
+    property bool retryDiscovery: false
+    signal retryRequested()
     readonly property bool keyboardOpen: search.keyboardOpen
     readonly property var sections: [hero, shortcuts, search].concat(
         Array.from({length: rowsView.count}, (_, i) => rowsView.itemAt(i)).filter(Boolean))
@@ -23,7 +28,8 @@ FocusScope {
             || candidates.find(row => row.activeFocus) || null;
     }
     readonly property var selected: previewRow?.model?.[previewRow.previewIndex] || null
-    readonly property var featured: rows[0]?.items[0] || commands[0] || null
+    readonly property var featured: featuredGames.slice(0, 6).find(app => !metadata[app.id]?.missingHero)
+        || featuredGames[0] || null
     readonly property var artworkTarget: visible ? selected || featured : null
     onRowsChanged: {
         const next = rows.map(row => row.key);
@@ -46,7 +52,12 @@ FocusScope {
     onArtworkTargetChanged: artworkDelay.restart()
 
     function focusFirst() {
-        return host.moveFocus(sections, null, 1) && hero.activeFocus;
+        if (!featured) {
+            shortcuts.focusButton(0);
+            return shortcuts.activeFocus;
+        }
+        hero.forceActiveFocus();
+        return hero.activeFocus;
     }
 
     function focusGame(id) {
@@ -58,12 +69,13 @@ FocusScope {
                 return;
             }
         }
-        shortcuts.forceActiveFocus();
+        shortcuts.focusButton(0);
     }
 
     function art(app, key) {
         const custom = host.fileUrl(app.artwork);
-        return custom || app[key] || metadata[app.id]?.[key] || Games.artwork(app, key);
+        return custom || metadata[app.id]?.[key] || app[key]
+            || (key === "card" ? metadata[app.id]?.header : "") || Games.artwork(app, key);
     }
 
     function heroItem(app) {
@@ -91,15 +103,16 @@ FocusScope {
             required property var modelData
             required property int index
             readonly property var row: page.sections.slice(1).find(section => section.listView === tile.ListView.view)
-            cardWidth: page.host.cardW
-            cardHeight: page.host.cardH
+            cardWidth: page.host.posterW
+            cardHeight: Math.round(cardWidth * 9 / 16)
+            fillArtwork: true
             glass: true
             dynamicColors: false
-            menuOnHold: !modelData.run
+            menuOnHold: true
             text: modelData.name
             subtitle: modelData.installed ? i18n("Installed") : ""
             iconSource: modelData.icon
-            artworkSource: modelData.run ? "" : page.art(modelData, "card")
+            artworkSource: page.art(modelData, "card")
             onPointerSelected: if (row) row.currentIndex = index
             HoverHandler {
                 id: hover
@@ -112,7 +125,6 @@ FocusScope {
             }
             TapHandler {
                 acceptedButtons: Qt.RightButton
-                enabled: !tile.modelData.run
                 onTapped: {
                     tile.pointerSelected();
                     tile.forceActiveFocus(Qt.MouseFocusReason);
@@ -120,7 +132,7 @@ FocusScope {
                 }
             }
             onActivated: page.host.activateGame(modelData, tile)
-            onMenuRequested: if (!modelData.run) page.host.openGameActions(modelData, tile)
+            onMenuRequested: page.host.openGameActions(modelData, tile)
         }
     }
 
@@ -128,24 +140,26 @@ FocusScope {
         id: hero
         objectName: "steamHero"
         anchors { top: parent.top; left: parent.left; right: parent.right }
-        height: Math.min(page.host.heroH, parent.height * 0.64)
+        height: page.featured ? page.host.heroH : Math.min(page.host.heroH, page.host.contentTop + 185 * page.host.u)
         sideMargin: page.host.sideMargin
-        overlap: 0
+        overlap: page.featured ? page.host.heroOverlap : 68 * page.host.u
+        compactFallback: true
         dynamicColors: false
         showPreviewTextImmediately: true
-        items: page.featured ? [page.heroItem(page.featured)] : []
+        items: page.featured ? [page.heroItem(page.featured)] : [{ title: i18n("Steam"), hideAction: true }]
         previewItems: page.previewRow?.model?.map(app => page.heroItem(app)) || []
         previewIndex: page.previewRow?.previewIndex ?? -1
-        onLaunchRequested: item => page.host.activateGame(item.app, hero)
-        onMenuRequested: item => page.host.openGameActions(item.app, hero)
+        onLaunchRequested: item => { if (item.app) page.host.activateGame(item.app, hero); }
+        onMenuRequested: item => { if (item.app) page.host.openGameActions(item.app, hero); }
         onNavigateUp: page.host.moveFocus(page.sections, hero, -1)
-        onNavigateDown: page.host.moveFocus(page.sections, hero, 1)
+        onNavigateDown: shortcuts.focusButton(0)
         onGotFocus: flick.contentY = 0
     }
 
     Flickable {
         id: flick
-        anchors { top: hero.bottom; bottom: parent.bottom; left: parent.left; right: parent.right }
+        objectName: "steamRowsViewport"
+        anchors { top: hero.bottom; topMargin: -hero.overlap; bottom: parent.bottom; left: parent.left; right: parent.right }
         clip: true
         contentWidth: width
         contentHeight: stack.implicitHeight + 60 * page.host.u
@@ -156,16 +170,84 @@ FocusScope {
             width: flick.width
             spacing: 18 * page.host.u
 
-            GtvRow {
+            FocusScope {
                 id: shortcuts
-                sideMargin: page.host.sideMargin
-                cardWidth: page.host.cardW
-                cardHeight: page.host.cardH
-                model: page.commands
-                delegate: gameCard
-                onNavigateUp: page.host.moveFocus(page.sections, shortcuts, -1)
-                onNavigateDown: page.host.moveFocus(page.sections, shortcuts, 1)
-                onGotFocus: page.host.ensureVisible(flick, shortcuts, 0)
+                Layout.leftMargin: page.host.sideMargin
+                Layout.rightMargin: page.host.sideMargin
+                Layout.fillWidth: true
+                implicitHeight: buttons.implicitHeight + 12 * page.host.u
+                objectName: "steamShortcuts"
+                property int currentIndex: 0
+
+                function focusButton(index) {
+                    const target = index === shortcutRepeater.count && retryButton.visible
+                        ? retryButton : shortcutRepeater.itemAt(index);
+                    if (target) {
+                        currentIndex = index;
+                        target.forceActiveFocus();
+                    }
+                }
+                onActiveFocusChanged: if (activeFocus) page.host.ensureVisible(flick, shortcuts, 0)
+                Keys.onUpPressed: page.host.moveFocus(page.sections, shortcuts, -1)
+                Keys.onDownPressed: page.host.moveFocus(page.sections, shortcuts, 1)
+                Keys.onLeftPressed: focusButton(Math.max(0, currentIndex - 1))
+                Keys.onRightPressed: focusButton(Math.min(shortcutRepeater.count - (retryButton.visible ? 0 : 1), currentIndex + 1))
+
+                Flow {
+                    id: buttons
+                    y: 8 * page.host.u
+                    width: parent.width
+                    spacing: 14 * page.host.u
+                    Repeater {
+                        id: shortcutRepeater
+                        model: page.commands.length
+                        delegate: GtvTab {
+                            id: button
+                            required property int index
+                            readonly property var command: page.commands[index]
+                            objectName: "steamShortcut-" + command.id
+                            width: implicitWidth
+                            height: implicitHeight
+                            focus: shortcuts.currentIndex === index
+                            text: command.name
+                            iconName: command.icon
+                            onActiveFocusChanged: if (activeFocus) shortcuts.currentIndex = index
+                            onActivated: command.run(button)
+                            Rectangle {
+                                anchors.fill: parent
+                                z: -1
+                                radius: height / 2
+                                color: Qt.rgba(1, 1, 1, 0.13)
+                            }
+                        }
+                    }
+                    GtvTab {
+                        id: retryButton
+                        objectName: "steamShortcut-retry-discovery"
+                        visible: page.retryDiscovery
+                        width: implicitWidth
+                        height: implicitHeight
+                        text: i18n("Retry discovery")
+                        iconName: "view-refresh"
+                        onActiveFocusChanged: if (activeFocus) shortcuts.currentIndex = shortcutRepeater.count
+                        onActivated: {
+                            shortcuts.focusButton(0);
+                            page.retryRequested();
+                        }
+                    }
+                }
+            }
+
+            QQC2.Label {
+                Layout.leftMargin: page.host.sideMargin
+                Layout.rightMargin: page.host.sideMargin
+                Layout.fillWidth: true
+                objectName: "steamFeedStatus"
+                text: page.feedStatus
+                visible: text.length > 0
+                color: "#d1d5df"
+                font.pixelSize: 18 * page.host.u
+                wrapMode: Text.WordWrap
             }
 
             GtvSearchField {
@@ -174,6 +256,16 @@ FocusScope {
                 Layout.preferredWidth: Math.min(stack.width / 2, 500 * page.host.u)
                 placeholderText: i18n("Search games")
                 keyboardParent: page.host
+                Layout.preferredHeight: 46 * page.host.u
+                font.pixelSize: 18 * page.host.u
+                color: "white"
+                placeholderTextColor: "#bdc1c6"
+                background: Rectangle {
+                    radius: height / 2
+                    color: "#232731"
+                    border.color: search.activeFocus ? "white" : "#444956"
+                    border.width: search.activeFocus ? 2 : 1
+                }
                 onNavigateUp: page.host.moveFocus(page.sections, search, -1)
                 onNavigateDown: page.host.moveFocus(page.sections, search, 1)
                 onActiveFocusChanged: if (activeFocus) page.host.ensureVisible(flick, search, 0)
@@ -201,8 +293,9 @@ FocusScope {
                     }
                     Component.onCompleted: if (!model) model = filtered
                     sideMargin: page.host.sideMargin
-                    cardWidth: page.host.cardW
-                    cardHeight: page.host.cardH
+                    cardWidth: page.host.posterW
+                    cardHeight: Math.round(cardWidth * 9 / 16)
+                    itemSpacing: page.host.posterSpacing
                     previewEnabled: true
                     delegate: gameCard
                     onNavigateUp: page.host.moveFocus(page.sections, row, -1)

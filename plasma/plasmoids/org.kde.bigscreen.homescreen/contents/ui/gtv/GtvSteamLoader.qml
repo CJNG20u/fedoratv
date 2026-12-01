@@ -9,6 +9,10 @@ Loader {
     required property var rows
     required property var commands
     required property var metadata
+    property var featuredGames: []
+    property string feedStatus
+    property bool retryDiscovery: false
+    signal retryRequested()
     readonly property bool keyboardOpen: steamPage?.keyboardOpen ?? false
     readonly property GtvSteamPage steamPage: item as GtvSteamPage
 
@@ -25,5 +29,9 @@ Loader {
         rows: loader.rows
         commands: loader.commands
         metadata: loader.metadata
+        featuredGames: loader.featuredGames
+        feedStatus: loader.feedStatus
+        retryDiscovery: loader.retryDiscovery
+        onRetryRequested: loader.retryRequested()
     }
 }
