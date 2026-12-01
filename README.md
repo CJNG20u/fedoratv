@@ -150,6 +150,17 @@ Settings live in KConfig (`~/.config/fedoratvrc` and the plasmoid config); feeds
 
 Run the feed and launch tests with `python3 -m unittest discover -s tests` and `node --test tests/*.test.js`. On a Plasma Bigscreen development system, also run `scripts/validate.sh plasma/plasmoids/org.kde.bigscreen.homescreen`.
 
+### xFlowLab launch verification
+
+For linked titles, Fedora TV sends the selected URI through the system handler. It uses Plasma's task model to request activation of the matching window and clears the homescreen loading indicator when that window is active and unminimized. Home, Back, dispatch failure, or an eight-second timeout also clear the indicator and restore navigation. A valid link that fails to dispatch leaves the user on Fedora TV so they can retry the same title.
+
+The automated tests simulate task and dispatch events and check the URIs for 50 consecutive picks. On a Plasma Bigscreen Wayland session with xFlowLab installed, check the full handoff:
+
+1. Close xFlowLab, select a Top Pick and verify the app takes focus, shows the selected title and clears the loading indicator.
+2. Press the remote's Home button and select a different pick. Verify the existing window returns to the foreground and displays the new title. Repeat for at least 50 consecutive selections and verify the title and indicator each time.
+3. During a slow launch, press Home or Back and verify the indicator clears. Repeat with rapid OK presses and verify only one selection is dispatched while the indicator is visible.
+4. In a test session, temporarily make the URI handler unavailable, then test a handler that accepts the URI without opening a window. Verify that dispatch failure or the eight-second timeout returns control to Fedora TV and that a subsequent selection can launch normally.
+
 ## Privacy
 
 - **Network requests** — fedoratv contacts Stremio's Cinemeta, metahub.space (artwork), Piped/Invidious instances, i.ytimg.com and YouTube RSS, Open-Meteo (weather, plus your city name for geocoding), and any add-ons you already installed in Stremio, Nuvio or xFlowLab.

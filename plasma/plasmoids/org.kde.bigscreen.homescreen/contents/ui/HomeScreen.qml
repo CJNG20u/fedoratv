@@ -32,6 +32,7 @@ import QtCore
 import org.kde.plasma.plasmoid
 import org.kde.plasma.plasma5support as P5Support
 import org.kde.kitemmodels as KItemModels
+import org.kde.taskmanager as TaskManager
 import org.kde.kirigami as Kirigami
 import org.kde.bigscreen as Bigscreen
 import org.kde.private.biglauncher 1.0
@@ -106,14 +107,15 @@ FocusScope {
         target: root.Window
         function onActiveFocusItemChanged() {
             const item = root.Window.activeFocusItem;
-            if (item && root.activeFocus) {
+            if (item && root.activeFocus && !titleLaunchOverlay.activeFocus) {
                 root.lastFocus = item;
             }
         }
     }
 
     // ---- Back key: content -> nav bar -> Home tab -> home overlay ----------
-    Bigscreen.BackHandler.enabled: !tabHome.activeFocus && !actionsPopup.opened && !weatherDialog.opened
+    Bigscreen.BackHandler.enabled: !titleLaunchOverlay.visible && !tabHome.activeFocus
+        && !actionsPopup.opened && !weatherDialog.opened
     Bigscreen.BackHandler.onActivated: {
         Bigscreen.NavigationRumble.playNavigationRumble();
         if (root.tabBarHasFocus()) {
@@ -126,7 +128,9 @@ FocusScope {
 
     // ---- Helpers ---------------------------------------------------------
     function restoreFocus() {
-        if (lastFocus && lastFocus.visible) {
+        if (pendingTitleLaunch) {
+            titleLaunchOverlay.forceActiveFocus();
+        } else if (lastFocus && lastFocus.visible) {
             lastFocus.forceActiveFocus();
         } else if (!homePage.focusFirst()) {
             tabHome.forceActiveFocus();
@@ -195,7 +199,7 @@ FocusScope {
     }
 
     function launchApp(storageId, name, icon) {
-        if (!storageId) {
+        if (!storageId || pendingTitleLaunch) {
             return;
         }
         Bigscreen.NavigationSoundEffects.playClickedSound();
@@ -451,7 +455,7 @@ FocusScope {
 
     // Open an app; with `url`, hand it the URL / deep link (needs the .desktop path)
     function openApp(app, url) {
-        if (!app) {
+        if (!app || pendingTitleLaunch) {
             return;
         }
         if ((url || app.scanOnly) && app.path) {
@@ -575,17 +579,157 @@ FocusScope {
     function openTitle(app, item) {
         const url = Catalog.titleLink(app, item);
         if (app.key === "xflowlab" && url) {
-            run("gio open " + q(url), code => {
-                if (code !== 0) {
-                    root.openApp(app);
-                    return;
-                }
-                Bigscreen.NavigationSoundEffects.playClickedSound();
-                Bigscreen.NavigationRumble.playConfirmRumble();
-                Plasmoid.showAppLaunchScreen(app.name, app.icon);
-            });
+            launchTitle(app, url);
         } else {
             openApp(app, url);
+        }
+    }
+
+    // This overlay lives in the homescreen, so it cannot take compositor focus
+    // away from a window which is being raised by the URI handler.
+    property var pendingTitleLaunch: null
+    property Item titleLaunchReturnFocus: null
+
+    function launchTitle(app, url) {
+        if (pendingTitleLaunch) {
+            return;
+        }
+        const launch = {
+            app: app,
+            appId: Catalog.normaliseId(app.storageId).toLowerCase(),
+            dispatched: false,
+            activationRequested: false
+        };
+        titleLaunchReturnFocus = lastFocus;
+        pendingTitleLaunch = launch;
+        titleLaunchTimeout.start();
+        titleLaunchOverlay.forceActiveFocus();
+        Bigscreen.NavigationSoundEffects.playClickedSound();
+        Bigscreen.NavigationRumble.playConfirmRumble();
+        run("gio open " + q(url), code => {
+            if (root.pendingTitleLaunch !== launch) {
+                return;
+            }
+            if (code !== 0) {
+                console.warn("fedoratv: xFlowLab title dispatch failed");
+                root.finishTitleLaunch();
+                return;
+            }
+            launch.dispatched = true;
+            root.updateTitleLaunch();
+        });
+    }
+
+    function updateTitleLaunch() {
+        const launch = pendingTitleLaunch;
+        if (!launch || !launch.dispatched) {
+            return;
+        }
+        let candidate = null;
+        for (let row = 0; row < titleTasks.count; ++row) {
+            const index = titleTasks.makeModelIndex(row);
+            const id = Catalog.normaliseId(titleTasks.data(index, TaskManager.AbstractTasksModel.AppId)).toLowerCase();
+            if (!id || id !== launch.appId || !titleTasks.data(index, TaskManager.AbstractTasksModel.IsWindow)) {
+                continue;
+            }
+            if (titleTasks.data(index, TaskManager.AbstractTasksModel.IsActive)
+                    && !titleTasks.data(index, TaskManager.AbstractTasksModel.IsMinimized)) {
+                finishTitleLaunch();
+                return;
+            }
+            if (!candidate) {
+                candidate = index;
+            }
+        }
+        if (candidate && !launch.activationRequested) {
+            launch.activationRequested = true;
+            titleTasks.requestActivate(candidate);
+        }
+    }
+
+    function finishTitleLaunch() {
+        if (!pendingTitleLaunch) {
+            return;
+        }
+        titleLaunchTimeout.stop();
+        const item = titleLaunchReturnFocus;
+        titleLaunchReturnFocus = null;
+        pendingTitleLaunch = null;
+        if (item && item.visible) {
+            item.forceActiveFocus();
+        } else {
+            restoreFocus();
+        }
+    }
+
+    TaskManager.TasksModel {
+        id: titleTasks
+        groupMode: TaskManager.TasksModel.GroupDisabled
+        filterByVirtualDesktop: false
+        filterByActivity: false
+        filterByScreen: false
+        filterHidden: false
+        onCountChanged: root.updateTitleLaunch()
+        onDataChanged: root.updateTitleLaunch()
+        onActiveTaskChanged: root.updateTitleLaunch()
+    }
+
+    Timer {
+        id: titleLaunchTimeout
+        interval: 8000
+        onTriggered: {
+            console.warn("fedoratv: timed out waiting for xFlowLab window activation");
+            root.finishTitleLaunch();
+        }
+    }
+
+    Connections {
+        target: Shortcuts
+        function onToggleHomeScreen() {
+            root.finishTitleLaunch();
+        }
+    }
+
+    FocusScope {
+        id: titleLaunchOverlay
+        anchors.fill: parent
+        z: 10
+        visible: root.pendingTitleLaunch !== null
+
+        Bigscreen.BackHandler.enabled: visible
+        Bigscreen.BackHandler.onActivated: root.finishTitleLaunch()
+        Keys.onPressed: event => {
+            if (event.key === Qt.Key_Home || event.key === Qt.Key_HomePage
+                    || event.key === Qt.Key_Back || event.key === Qt.Key_Escape) {
+                root.finishTitleLaunch();
+            }
+            event.accepted = true;
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            color: root.pageColor
+        }
+        MouseArea {
+            anchors.fill: parent
+        }
+        ColumnLayout {
+            anchors.centerIn: parent
+            spacing: Kirigami.Units.largeSpacing
+            Kirigami.Icon {
+                Layout.alignment: Qt.AlignHCenter
+                Layout.preferredWidth: Kirigami.Units.iconSizes.enormous
+                Layout.preferredHeight: Layout.preferredWidth
+                source: root.pendingTitleLaunch ? root.pendingTitleLaunch.app.icon : ""
+            }
+            QQC2.Label {
+                Layout.alignment: Qt.AlignHCenter
+                text: root.pendingTitleLaunch ? i18n("Opening %1…", root.pendingTitleLaunch.app.name) : ""
+            }
+            QQC2.BusyIndicator {
+                Layout.alignment: Qt.AlignHCenter
+                running: titleLaunchOverlay.visible
+            }
         }
     }
     // A YouTube video plays in FreeTube (or a YouTube app); otherwise the menu explains
