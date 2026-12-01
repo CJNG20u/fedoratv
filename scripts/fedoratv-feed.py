@@ -14,7 +14,7 @@ Sources
      xCinema / xFlowLab: their local data folders are searched for addon manifest URLs, and
      each addon's browseable catalogs become rows. Addon URLs are never written to
      the cache or logs (they can contain account tokens).
-  3. YouTube recommendations from an optional xLab YT server, or public videos
+  3. Optional authenticated YouTube recommendations, or public videos
      from Piped, Invidious and YouTube RSS.
 
 Run by fedoratv-feed.timer (at login and hourly). By hand:  ~/.local/share/fedoratv/scripts/fedoratv-feed.py -v
@@ -84,113 +84,6 @@ def get(url, timeout=20):
 
 def get_json(url, timeout=20):
     return json.loads(get(url, timeout))
-
-
-# ---------------------------------------------------------------- xLab YT
-def xlabyt_base(value):
-    value = value.strip()
-    if len(value) > 2048 or re.search(r"[\s\\\x00-\x1f\x7f]", value):
-        raise ValueError("Invalid xLab YT URL")
-    url = urllib.parse.urlsplit(value)
-    if (url.scheme not in ("http", "https") or not url.hostname
-            or url.username is not None or url.fragment or url.port == 0
-            or not re.fullmatch(r"(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(?::[0-9]+)?", url.netloc)
-            or not re.fullmatch(r"(?:tv=[01])?", url.query)):
-        raise ValueError("Invalid xLab YT URL")
-    return url._replace(path=url.path.rstrip("/"), query="").geturl()
-
-
-def xlabyt_setting(key, default=""):
-    try:
-        return subprocess.check_output(
-            ["kreadconfig6", "--file", "fedoratvrc", "--group", "YouTube", "--key", key, "--default", default],
-            text=True, timeout=3).rstrip("\n")
-    except (OSError, subprocess.SubprocessError):
-        return default
-
-
-YOUTUBE_SOURCES = ("automatic", "public", "xlabyt")
-
-
-def youtube_source():
-    source = xlabyt_setting("source", "automatic")
-    return source if source in YOUTUBE_SOURCES else "automatic"
-
-
-def write_xlabyt_setting(key, value):
-    subprocess.run(["kwriteconfig6", "--file", "fedoratvrc", "--group", "YouTube",
-                    "--key", key, "--", value], check=True, timeout=3)
-
-
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-def xlabyt_browse(base, kind, timeout):
-    opener = urllib.request.build_opener(NoRedirect())
-    request = urllib.request.Request(xlabyt_base(base) + "/api/browse?" + urllib.parse.urlencode({"kind": kind}),
-                                     headers={"User-Agent": UA, "Accept": "application/json"})
-    with opener.open(request, timeout=timeout) as response:
-        data = json.loads(response.read(1024 * 1024))
-    if not isinstance(data, dict) or not isinstance(data.get("items"), list):
-        raise ValueError("Unexpected xLab YT response")
-    return data
-
-
-def xlabyt_watch_url(base, video_id):
-    if not YT_ID.fullmatch(video_id):
-        raise ValueError("Invalid YouTube video ID")
-    youtube = "https://www.youtube.com/watch?v=" + video_id
-    return xlabyt_base(base) + "/watch?" + urllib.parse.urlencode({"url": youtube, "tv": "1"})
-
-
-def open_xlabyt(video_id):
-    url = xlabyt_watch_url(xlabyt_setting("server"), video_id)
-    try:
-        desktop = subprocess.check_output(["xdg-settings", "get", "default-web-browser"],
-                                          text=True, timeout=3).strip()
-    except (OSError, subprocess.SubprocessError):
-        desktop = ""
-    browser = {
-        "chromium.desktop": "chromium",
-        "chromium-browser.desktop": "chromium-browser",
-        "google-chrome.desktop": "google-chrome",
-        "brave-browser.desktop": "brave-browser",
-        "microsoft-edge.desktop": "microsoft-edge",
-        "vivaldi-stable.desktop": "vivaldi-stable",
-    }.get(desktop)
-    if browser:
-        try:
-            subprocess.Popen([browser, "--app=" + url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            return
-        except OSError:
-            pass
-    subprocess.run(["gio", "open", url], check=True, timeout=5)
-
-
-def xlabyt_command(args):
-    try:
-        action = args[0]
-        if action == "read":
-            print(xlabyt_setting("server"))
-        elif action == "read-source":
-            print(youtube_source())
-        elif action == "save-source" and args[1] in YOUTUBE_SOURCES:
-            write_xlabyt_setting("source", args[1])
-        elif action == "save":
-            value = xlabyt_base(args[1]) if args[1] else ""
-            write_xlabyt_setting("server", value)
-            print(value)
-        elif action == "test":
-            xlabyt_browse(args[1], "search", timeout=5)
-        elif action == "open":
-            open_xlabyt(args[1])
-        else:
-            return 1
-    except (IndexError, ValueError, OSError, subprocess.SubprocessError):
-        return 1
-    return 0
 
 
 # ---------------------------------------------------------------- images
@@ -523,26 +416,25 @@ def yt_from_rss():
     return [(v, t, a) for _p, v, t, a in entries]
 
 
-def xlabyt_recommendations(server):
+def personalized_youtube():
     try:
-        data = xlabyt_browse(server, "home", timeout=10)
-    except (OSError, ValueError):
-        log("youtube: xLab YT recommendations unavailable")
+        result = subprocess.run(
+            [sys.executable, "-I", str(Path(__file__).with_name("fedoratv-youtube.py")), "feed"],
+            capture_output=True, timeout=40, check=True,
+        )
+        return json.loads(result.stdout).get("items", [])
+    except (OSError, ValueError, subprocess.SubprocessError):
         return []
-    return [(entry["id"], entry["title"], str(entry.get("channel") or ""))
-            for entry in data["items"]
-            if isinstance(entry, dict) and entry.get("kind") in ("video", "short")
-            and isinstance(entry.get("id"), str) and YT_ID.fullmatch(entry["id"])
-            and isinstance(entry.get("title"), str) and entry["title"].strip()]
 
 
 def youtube_row():
-    if youtube_source() != "public":
-        server = xlabyt_setting("server")
-        if server:
-            row = youtube_cards(xlabyt_recommendations(server), "Recommended on YouTube", "xlabyt")
-            if row:
-                return row
+    items = personalized_youtube()
+    if items:
+        videos = [(item["id"], item["title"], item["channel"], item["thumbnail"], item["duration"])
+                  for item in items]
+        row = youtube_cards(videos, "Recommended on YouTube", "personalized")
+        if row:
+            return row
     vids = yt_from_piped() or yt_from_invidious() or yt_from_rss()
     return youtube_cards(vids, "Trending on YouTube", "public")
 
@@ -557,17 +449,20 @@ def youtube_cards(vids, title, source):
     uniq = uniq[:YT_ITEMS]
 
     def build(v):
-        vid, name, channel = v
-        thumb = yt_thumb(vid)
-        if not thumb:
+        vid, name, channel = v[:3]
+        image, duration = v[3:] if len(v) == 5 else ("", "")
+        thumb = (fetch_image(image) if image else None) or yt_thumb(vid)
+        if not thumb and source == "public":
             return None
-        Image = pil()[0]
-        # Clean thumbnail (YouTube thumbnails carry their own text); the
-        # homescreen shows the video title under the focused card
-        path = IMG / cache_name("ytcard|" + vid, ".jpg")
-        if not path.exists():
-            save(cover(Image.open(thumb).convert("RGB"), (640, 360)), path)
-        return {"id": vid, "title": name, "channel": channel, "card": str(path),
+        card = ""
+        if thumb:
+            # YouTube thumbnails carry their own text.
+            path = IMG / cache_name("ytcard|" + vid, ".jpg")
+            if not path.exists():
+                Image = pil()[0]
+                save(cover(Image.open(thumb).convert("RGB"), (640, 360)), path)
+            card = str(path)
+        return {"id": vid, "title": name, "channel": channel, "duration": duration, "card": card,
                 "url": f"https://www.youtube.com/watch?v={vid}"}
 
     with cf.ThreadPoolExecutor(6) as ex:
@@ -598,8 +493,8 @@ def main():
     yt = None
     try:
         yt = youtube_row()
-    except Exception as ex:
-        print(f"fedoratv-feed: YouTube failed: {ex}", file=sys.stderr)
+    except Exception:
+        print("fedoratv-feed: YouTube feed unavailable", file=sys.stderr)
 
     # Keep the last good data for any source that failed this time
     if not hero and previous.get("hero"):
@@ -630,4 +525,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(xlabyt_command(sys.argv[2:]) if len(sys.argv) > 2 and sys.argv[1] == "--xlabyt" else main())
+    sys.exit(main())

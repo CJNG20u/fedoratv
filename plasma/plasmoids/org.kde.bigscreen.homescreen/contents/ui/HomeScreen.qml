@@ -131,6 +131,8 @@ FocusScope {
     function restoreFocus() {
         if (pendingTitleLaunch) {
             titleLaunchOverlay.forceActiveFocus();
+        } else if (youtubeDialog.opened) {
+            youtubeDialog.restoreFocus();
         } else if (lastFocus && lastFocus.visible) {
             lastFocus.forceActiveFocus();
         } else if (!focusPage()) {
@@ -524,47 +526,41 @@ FocusScope {
             movie ? "moviePlayer" : "seriesPlayer", returnTo);
     }
     readonly property var browserVideoApp: ({ key: "browser", name: i18n("Default Browser"), icon: "internet-web-browser" })
-    readonly property var xlabytVideoApp: ({ key: "xlabyt", name: "xLab YT", icon: "video-x-generic" })
-    property string xlabytServer: ""
-    property string youtubeSource: "automatic"
+    property bool youtubePersonalized: false
 
-    function chooseYouTubeSource(returnTo) {
-        showSettingChoices(i18n("YouTube feed"), [
-            { key: "automatic", name: i18n("Automatic"), icon: "view-refresh" },
-            { key: "public", name: i18n("Public Trending"), icon: "applications-internet" },
-            { key: "xlabyt", name: i18n("xLab YT Recommendations"), icon: "network-server" }
-        ], youtubeSource, value => {
-            root.runXlabyt("save-source", value, code => {
-                if (code === 0) {
-                    root.youtubeSource = value;
-                    root.refreshFeed();
-                }
-            });
-        }, returnTo);
-    }
-    readonly property var videoApps: {
-        const apps = Catalog.videoDesktopAdapters.map(key => appByKey(key)).filter(app =>
-            app && ((app.path && app.takesUri) || (app.key === "vacuumtube"
-                && app.id === "rocks.shy.VacuumTube")));
-        if (xlabytServer) {
-            apps.push(xlabytVideoApp);
-        }
-        return apps.concat([browserVideoApp]);
-    }
+    readonly property var videoApps: Catalog.videoDesktopAdapters.map(key => appByKey(key)).filter(app =>
+        app && ((app.path && app.takesUri) || (app.key === "vacuumtube"
+            && app.id === "rocks.shy.VacuumTube"))).concat([browserVideoApp])
     readonly property var videoApp: Catalog.preferredPlayer(videoApps, Plasmoid.configuration.youtubePlayer)
 
-    function runXlabyt(action, value, callback) {
-        run('python3 -I "${XDG_DATA_HOME:-$HOME/.local/share}/fedoratv/scripts/fedoratv-feed.py" --xlabyt '
-            + q(action) + " " + q(value), callback);
+    function youtubeSettings(action, callback) {
+        run('python3 -I "${XDG_DATA_HOME:-$HOME/.local/share}/fedoratv/scripts/fedoratv-youtube.py" '
+            + q(action), (code, output) => {
+            var result;
+            try {
+                result = code === 0 ? JSON.parse(output) : { code: "helper" };
+            } catch (err) {
+                result = { code: "helper" };
+            }
+            if (result.enabled !== undefined) {
+                root.youtubePersonalized = result.enabled;
+            }
+            if (result.changed) {
+                root.refreshFeed();
+            }
+            if (callback) {
+                callback(result);
+            }
+        });
     }
 
     function chooseVideoPlayer(returnTo) {
         const freeTube = appByKey("freetube");
-        const otherApps = videoApps.filter(app => !["freetube", "xlabyt", "browser"].includes(app.key));
+        const otherApps = videoApps.filter(app => !["freetube", "browser"].includes(app.key));
         chooseSetting(i18n("YouTube player"), [
             { key: "automatic", name: i18n("Automatic"), icon: "view-refresh" },
             { key: "freetube", name: "FreeTube", icon: freeTube ? freeTube.icon : "video-x-generic" },
-            xlabytVideoApp, browserVideoApp
+            browserVideoApp
         ].concat(otherApps), "youtubePlayer", returnTo);
     }
 
@@ -665,16 +661,7 @@ FocusScope {
     Component.onCompleted: {
         // Ask for fresh feeds now; the cached copy shows meanwhile
         refreshFeed();
-        runXlabyt("read-source", "", (code, out) => {
-            if (code === 0) {
-                root.youtubeSource = out.trim();
-            }
-        });
-        runXlabyt("read", "", (code, out) => {
-            if (code === 0 && !youtubeDialog.opened) {
-                root.xlabytServer = out.trim();
-            }
-        });
+        youtubeSettings("status");
     }
     Timer {     // pick up the refresh started above
         id: feedRetry
@@ -928,9 +915,7 @@ FocusScope {
                     root.openVideo(root.browserVideoApp, item);
                 }
             };
-            if (app.key === "xlabyt") {
-                runXlabyt("open", item.id, fallback);
-            } else if (app.key === "vacuumtube" && app.id === "rocks.shy.VacuumTube") {
+            if (app.key === "vacuumtube" && app.id === "rocks.shy.VacuumTube") {
                 run("flatpak run rocks.shy.VacuumTube -- --deeplink " + q(url), fallback);
             } else {
                 run("gio launch " + q(app.path) + " " + q(url), fallback);
@@ -1185,8 +1170,8 @@ FocusScope {
                     // "Trending on YouTube" + personal catalogs from installed Stremio/Nuvio addons
                     Repeater {
                         id: feedRepeater
-                        model: root.feedRows.filter(row => row.source !== "xlabyt"
-                            || (root.youtubeSource !== "public" && root.xlabytServer))
+                        model: root.feedRows.filter(row => row.id !== "youtube" || !row.source || row.source === "public"
+                            || (row.source === "personalized" && root.youtubePersonalized))
                         delegate: GtvRow {
                             id: feedRow
                             required property var modelData
@@ -1383,9 +1368,7 @@ FocusScope {
                             root.chooseTitlePlayer(modelData.action === "moviePlayer", settingCard);
                         } else if (modelData.action === "youtubePlayer") {
                             root.chooseVideoPlayer(settingCard);
-                        } else if (modelData.action === "youtubeSource") {
-                            root.chooseYouTubeSource(settingCard);
-                        } else if (modelData.action === "xlabyt") {
+                        } else if (modelData.action === "youtubeSettings") {
                             youtubeDialog.returnTo = settingCard;
                             youtubeDialog.open();
                         } else {
@@ -1422,8 +1405,7 @@ FocusScope {
                             { label: i18n("Movie player"), icon: "video-x-generic", action: "moviePlayer" },
                             { label: i18n("Series player"), icon: "video-x-generic", action: "seriesPlayer" },
                             { label: i18n("YouTube player"), icon: "video-x-generic", action: "youtubePlayer" },
-                            { label: i18n("YouTube feed"), icon: "view-list-video", action: "youtubeSource" },
-                            { label: i18n("xLab YT server"), icon: "network-server", action: "xlabyt" },
+                            { label: i18n("YouTube recommendations"), icon: "view-list-video", action: "youtubeSettings" },
                             { label: i18n("Weather"),       icon: "weather-few-clouds",             action: "weather" },
                             { label: i18n("Wi-Fi"),         icon: "network-wireless",               action: "kcm_mediacenter_wifi" },
                             { label: i18n("Bluetooth"),     icon: "preferences-system-bluetooth",   action: "kcm_mediacenter_bluetooth" },
@@ -1829,12 +1811,7 @@ FocusScope {
     GtvYouTubeDialog {
         id: youtubeDialog
         parent: root
-        server: root.xlabytServer
-        operation: (action, value, callback) => root.runXlabyt(action, value, callback)
-        onServerSaved: value => {
-            root.xlabytServer = value;
-            root.refreshFeed();
-        }
+        operation: (action, callback) => root.youtubeSettings(action, callback)
     }
 
     // ---- Actions popup ------------------------------------------------------------

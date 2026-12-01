@@ -164,6 +164,7 @@ test("focus restoration uses the current page when its previous tile disappears"
     const scope = {
         currentPage, pendingTitleLaunch: false, lastFocus: { visible: false },
         gamesPage: { focusFirst() { restored = "games"; return true; } },
+        youtubeDialog: { opened: false, restoreFocus() { restored = "youtube"; } },
         homePage: {}, livePage: {}, appsPage: {}, settingsPage: {}, watchlistPage: {}, musicPage: {}, storePage: {},
         Bigscreen: { NavigationSoundEffects: { playMovingSound() {} } }
     };
@@ -171,6 +172,9 @@ test("focus restoration uses the current page when its previous tile disappears"
     vm.runInContext(functionSource(home, "restoreFocus") + "\n" + functionSource(home, "focusPage"), context);
     scope.restoreFocus();
     assert.equal(restored, "games");
+    scope.youtubeDialog.opened = true;
+    scope.restoreFocus();
+    assert.equal(restored, "youtube");
 });
 
 test("the primary pill follows the six-page navigation order", () => {

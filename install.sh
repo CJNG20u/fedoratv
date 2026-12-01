@@ -120,6 +120,7 @@ fi
 # Feed artwork needs Pillow; settings need kwriteconfig6; deep links need gio
 have python3 || need_pkgs+=(python3)
 python3 -c 'import PIL' 2>/dev/null || need_pkgs+=(python3-pillow)
+python3 -I -c 'from PyQt6 import QtWidgets' 2>/dev/null || need_pkgs+=(python3-pyqt6-base)
 have kwriteconfig6 || need_pkgs+=(kf6-kconfig)
 have gio || need_pkgs+=(glib2)
 if [ "${#need_pkgs[@]}" -gt 0 ]; then

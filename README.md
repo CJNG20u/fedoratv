@@ -23,7 +23,7 @@ fedoratv replaces the KDE Plasma Bigscreen homescreen on Fedora with a Google TV
 ## Features
 
 - **Google TV layout** — An edge-to-edge hero across the top of the screen with real backdrops, title logos and gradient scrims. A pill navigation bar (Home · Live · Games · Music · Apps · Store), a "Top picks for you" poster row, a circular "Your apps" row and 10-foot focus rings.
-- **Live feeds, zero setup** — Top movies and series from Stremio's Cinemeta for the hero and Top picks. Your installed Stremio / Nuvio / xFlowLab add-on catalogs become rows. **Trending on YouTube** comes from public Piped/Invidious APIs with an RSS fallback and opens in FreeTube.
+- **Live feeds, zero setup** — Top movies and series from Stremio's Cinemeta for the hero and Top picks. Your installed Stremio / Nuvio / xFlowLab add-on catalogs become rows. **Trending on YouTube** comes from public Piped/Invidious APIs with an RSS fallback. Personalized recommendations are optional.
 - **Open a recommended title directly** — The hero, Top picks, and add-on title rows open in the first installed app in the media catalog's player order. Use Menu on a title to choose a different installed player. xFlowLab opens the movie or series through its registered `xflowlab://` handler, using the IMDb ID when available and the TMDB ID otherwise. If the title has no usable link or the system cannot open it, Fedora TV launches xFlowLab normally. Stremio supports [title detail links](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/api/responses/meta.links.md). Your apps opens applications normally.
 - **Automatic media-app detection** — Scans regular apps, Flatpaks (user and system) and whitelisted AppImages. Any app whose launcher says it's for video, audio, TV or music lands on Home; editors, recorders, mixers, settings and web browsers stay in the Apps tab. Favourites like Stremio, Nuvio, xStreamLab and Kodi always come first.
 - **Your apps, your way** — Press **Menu** on any app (Home, Live or the Apps tab) to **Add to Your apps** or **Remove from Your apps**. Your choices survive updates.
@@ -35,7 +35,7 @@ fedoratv replaces the KDE Plasma Bigscreen homescreen on Fedora with a Google TV
 
 - Fedora with **KDE Plasma 6**
 - `plasma-bigscreen` (and `plasma-bigscreen-wayland` for the Wayland session)
-- `python3-pillow`, `kf6-kconfig`, `glib2` — the installer offers to install anything missing
+- `python3-pillow`, `python3-pyqt6-base`, `kf6-kconfig`, `glib2` — the installer offers to install anything missing
 - Optional: `qt6-qtdeclarative-devel` (`qmllint`, used to validate the QML before installing)
 
 ## Install
@@ -225,9 +225,11 @@ Choose **Movie player** and **Series player** under Settings, or leave either on
 
 ### YouTube playback
 
-In Settings, choose **Automatic**, **FreeTube**, **xLab YT**, or **Default Browser** under **YouTube player**. Automatic tries the installed desktop video adapters first, then a configured xLab YT, then your browser. Configure a server such as `http://192.168.1.100:5000/?tv=1` under **xLab YT server**. Use **Test Connection** before saving. Videos open in TV mode, with a browser app window when the default browser supports it.
+In **YouTube player**, choose **Automatic**, **VacuumTube** (when installed), **FreeTube**, or **Default Browser**. These choices open the selected video independently of how Fedora TV found it.
 
-In **YouTube feed**, choose **Automatic**, **Public Trending**, or **xLab YT Recommendations**. Automatic uses recommendations when a server is configured. If xLab YT returns no usable recommendations or is unavailable, Fedora TV shows **Trending on YouTube** from public sources. The feed service reads xLab YT's home recommendations API without copying any YouTube credentials. Configure YouTube authentication on the xLab YT server.
+In **YouTube recommendations**, import a Netscape-format YouTube `cookies.txt` or copy its contents and choose **Paste Cookies**. **Test** checks for an explicit YouTube sign-in response and usable home videos. **Save** enables personalized recommendations. You can disable them while keeping the saved cookies, or choose **Clear** to remove the saved credentials and recommendation cache.
+
+Fedora TV stores cookies under `${XDG_DATA_HOME:-$HOME/.local/share}/fedoratv/youtube` with directory mode `0700` and file mode `0600`. The credential dialog uses local Qt widgets. The feed helper sends credentials only to `https://www.youtube.com`. It retrieves metadata from the YouTube home browse endpoint and caches successful results for one hour. Failures back off from 15 minutes to six hours. If YouTube cannot confirm sign-in or returns no usable recommendations, the homescreen uses **Trending on YouTube**. Check **Test** for the current result and import a fresh export if the session expires.
 
 ### xFlowLab launch verification
 
