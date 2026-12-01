@@ -6,9 +6,9 @@
 
 <p align="center"><b>A Google TV-style homescreen for your Fedora HTPC.</b></p>
 
-<p align="center"><a href="#why-fedoratv">Why fedoratv?</a> · <a href="#features">Features</a> · <a href="#install">Install</a> · <a href="#upgrade">Upgrade</a> · <a href="#remote-control">Remote control</a> · <a href="#uninstall">Uninstall</a></p>
+<p align="center"><a href="#why-fedoratv">Why fedoratv?</a> · <a href="#features">Features</a> · <a href="#games">Games</a> · <a href="#music">Music</a> · <a href="#store">Store</a> · <a href="#install">Install</a> · <a href="#upgrade">Upgrade</a> · <a href="#remote-control">Remote control</a> · <a href="#uninstall">Uninstall</a></p>
 
-fedoratv replaces the KDE Plasma Bigscreen homescreen on Fedora with a Google TV-style one: full-bleed artwork, live movie, series and YouTube rows, your media apps and the weather, all driven with a TV remote. It installs into your home directory with one command. No API keys, no accounts, no config files to edit.
+fedoratv replaces the KDE Plasma Bigscreen homescreen on Fedora with a Google TV-style one: full-bleed artwork, live movie, series and YouTube rows, your media apps and the weather, all driven with a TV remote. It installs into your home directory with one command. No API keys or accounts required for the default experience. Optional personalized YouTube recommendations and music server integration can be configured from the homescreen.
 
 <img width="1890" height="1051" alt="fedoratv homescreen" src="https://github.com/user-attachments/assets/274d3840-8345-49ab-b714-0a8b56dda7a0" />
 
@@ -23,8 +23,12 @@ fedoratv replaces the KDE Plasma Bigscreen homescreen on Fedora with a Google TV
 ## Features
 
 - **Google TV layout** — An edge-to-edge hero across the top of the screen with real backdrops, title logos and gradient scrims. A pill navigation bar (Home · Live · Games · Music · Apps · Store), a "Top picks for you" poster row, a circular "Your apps" row and 10-foot focus rings.
-- **Live feeds, zero setup** — Top movies and series from Stremio's Cinemeta for the hero and Top picks. Your installed Stremio / Nuvio / xFlowLab add-on catalogs become rows. **Trending on YouTube** comes from public Piped/Invidious APIs with an RSS fallback. Personalized recommendations are optional.
+- **Live feeds, zero setup** — Top movies and series from Stremio's Cinemeta for the hero and Top picks. Your installed Stremio / Nuvio / xFlowLab add-on catalogs become rows. **Trending on YouTube** comes from public Piped/Invidious APIs with an RSS fallback. Personalized recommendations are optional, using your YouTube session cookies without a separate server or yt-dlp.
 - **Open a recommended title directly** — The hero, Top picks, and add-on title rows open in the first installed app in the media catalog's player order. Use Menu on a title to choose a different installed player. xFlowLab opens the movie or series through its registered `xflowlab://` handler, using the IMDb ID when available and the TMDB ID otherwise. If the title has no usable link or the system cannot open it, Fedora TV launches xFlowLab normally. Stremio supports [title detail links](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/api/responses/meta.links.md). Your apps opens applications normally.
+- **Personalized YouTube** — Import or paste YouTube cookies to bring your signed-in home recommendations to Fedora TV. Choose VacuumTube, FreeTube, Automatic or your default browser for playback. Public trending videos remain available as a fallback.
+- **Games library** — Discover installed games and launchers, add shortcuts, customize their order and launch Steam Big Picture from the couch.
+- **Native music player** — Connect Navidrome or another compatible Subsonic server, browse albums, artists, songs and playlists, search your library and keep music playing while navigating other tabs.
+- **Built-in app store** — Browse a curated Flathub catalog with artwork and app details, install, update, open or uninstall apps using your remote, and add installed apps to Your apps or Games.
 - **Automatic media-app detection** — Scans regular apps, Flatpaks (user and system) and whitelisted AppImages. Any app whose launcher says it's for video, audio, TV or music lands on Home; editors, recorders, mixers, settings and web browsers stay in the Apps tab. Favourites like Stremio, Nuvio, xStreamLab and Kodi always come first.
 - **Your apps, your way** — Press **Menu** on any app (Home, Live or the Apps tab) to **Add to Your apps** or **Remove from Your apps**. Your choices survive updates.
 - **Watchlist** — Press **Menu** on any title to save it, then find it under the **+** tab.
@@ -244,7 +248,8 @@ The automated tests simulate task and dispatch events and check the URIs for 50 
 
 ## Privacy
 
-- **Network requests** — fedoratv contacts Stremio's Cinemeta, metahub.space (artwork), Piped/Invidious instances, i.ytimg.com and YouTube RSS, Open-Meteo (weather, plus your city name for geocoding), and any add-ons you already installed in Stremio, Nuvio or xFlowLab. Optional Music connects to your configured Subsonic server. Store metadata and operations use your configured Flatpak remotes.
+- **Network requests** — fedoratv contacts Stremio's Cinemeta, metahub.space (artwork), Piped/Invidious instances, i.ytimg.com and YouTube RSS, Open-Meteo (weather, plus your city name for geocoding), and any add-ons you already installed in Stremio, Nuvio or xFlowLab. Optional personalized YouTube recommendations contact YouTube directly using locally stored session cookies. Optional Music connects to your configured Subsonic server. Store metadata and operations use your configured Flatpak remotes.
+- **YouTube cookies** are sensitive session credentials. Keep exports private, avoid sharing or committing them, and clear saved credentials in YouTube recommendations when no longer needed.
 - **Add-on URLs** can contain account tokens. They are read locally and never written to the cache or logs.
 
 ## Related
