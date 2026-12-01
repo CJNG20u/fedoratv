@@ -216,6 +216,7 @@ say "Homescreen installed: $TARGET"
 # ---------------------------------------------------------------- helpers, units, extras
 mkdir -p "$FTV/scripts" "$FTV/remote" "$FTV/backdrops" "$CACHE/fedoratv"
 install -m 0755 "$SRC"/scripts/fedoratv-*.py "$SRC/scripts/validate.sh" "$FTV/scripts/"
+install -m 0644 "$SRC/scripts/fedoratv-store-catalog.json" "$FTV/scripts/"
 install -m 0755 "$SRC/scripts/remote-keytest.sh" "$FTV/remote/"
 install -m 0644 "$SRC/config/udev/90-fedoratv-remote.hwdb" "$FTV/remote/"
 install -m 0755 "$SRC/uninstall.sh" "$FTV/uninstall.sh"

@@ -31,7 +31,6 @@ import QtCore
 
 import org.kde.plasma.plasmoid
 import org.kde.plasma.plasma5support as P5Support
-import org.kde.kitemmodels as KItemModels
 import org.kde.taskmanager as TaskManager
 import org.kde.kirigami as Kirigami
 import org.kde.bigscreen as Bigscreen
@@ -117,7 +116,7 @@ FocusScope {
     // ---- Back key: content -> nav bar -> Home tab -> home overlay ----------
     Bigscreen.BackHandler.enabled: !titleLaunchOverlay.visible && !tabHome.activeFocus
         && !actionsPopup.opened && !weatherDialog.opened && !youtubeDialog.opened && !gameSearch.keyboardOpen
-        && !musicPage.dialogOpen
+        && !musicPage.dialogOpen && !storePage.dialogOpen
     Bigscreen.BackHandler.onActivated: {
         Bigscreen.NavigationRumble.playNavigationRumble();
         if (root.tabBarHasFocus()) {
@@ -140,7 +139,7 @@ FocusScope {
     }
 
     function tabForPage(page) {
-        return [tabHome, tabLive, tabApps, tabSettings, tabWatchlist, tabGames, tabMusic][page];
+        return [tabHome, tabLive, tabApps, tabSettings, tabWatchlist, tabGames, tabMusic, tabStore][page];
     }
 
     function tabBarHasFocus() {
@@ -153,7 +152,7 @@ FocusScope {
     }
 
     function focusPage() {
-        const page = [homePage, livePage, appsPage, settingsPage, watchlistPage, gamesPage, musicPage][currentPage];
+        const page = [homePage, livePage, appsPage, settingsPage, watchlistPage, gamesPage, musicPage, storePage][currentPage];
         if (page.focusFirst()) {
             Bigscreen.NavigationSoundEffects.playMovingSound();
             return true;
@@ -247,14 +246,6 @@ FocusScope {
         easing.type: Easing.OutCubic
     }
 
-    // ---- Application models ------------------------------------------------
-    KItemModels.KSortFilterProxyModel {
-        id: allAppsModel
-        sourceModel: Plasmoid.applicationListModel
-        sortRoleName: "ApplicationNameRole"
-        sortOrder: Qt.AscendingOrder
-    }
-
     // ---- Shell runner (executable engine) --------------------------------------
     // Used to read the feed cache, scan .desktop files and launch apps with a URL.
     property var shellPending: ({})
@@ -281,7 +272,7 @@ FocusScope {
         return "'" + String(value).replace(/'/g, "'\\''") + "'";
     }
 
-    // ---- Installed media apps (see gtv/catalog.js) -----------------------------
+    // ---- Installed applications (see gtv/catalog.js) ---------------------------
     // Two live sources, merged by desktop id:
     //  - Plasma's application model (KSycoca; launches/raises via the applet)
     //  - fedoratv-apps.py: a direct scan of ~/.local/share/applications, the user
@@ -309,7 +300,7 @@ FocusScope {
         const out = [];
         for (let i = 0; i < inst.count; ++i) {
             const o = inst.objectAt(i);
-            if (o && o.info.storageId && !o.info.denied) {
+            if (o && o.info.storageId && !removedStoreIds.includes(o.info.id)) {
                 out.push(o.info);
             }
         }
@@ -317,10 +308,19 @@ FocusScope {
     }
 
     property var scannedApps: []
-    function scanApps() {
+    property var removedStoreIds: []
+    property int appScanSequence: 0
+    function scanApps(callback) {
+        const sequence = ++appScanSequence;
         run('python3 -I "${XDG_DATA_HOME:-$HOME/.local/share}/fedoratv/scripts/fedoratv-apps.py"', (code, out) => {
-            if (code === 0) {
-                root.applyScan(out);
+            if (sequence !== root.appScanSequence) {
+                if (callback) {
+                    root.scanApps(callback);
+                }
+                return;
+            }
+            if (code === 0 && root.applyScan(out) && callback) {
+                callback();
             }
         });
     }
@@ -331,8 +331,11 @@ FocusScope {
             }), { path: x.path, takesUrl: x.takesUrl, takesUri: x.takesUri,
                 artwork: x.artwork, game: Games.isGame(x.categories, x.id) }));
             scannedApps = list;
+            removedStoreIds = removedStoreIds.filter(id => !list.some(app => app.id === id));
+            return true;
         } catch (err) {
             console.warn("fedoratv: app scan failed:", err);
+            return false;
         }
     }
     Timer {     // at startup, then every 10 minutes
@@ -352,7 +355,8 @@ FocusScope {
         const byId = {};
         const out = [];
         for (const a of collect(allInst)) {
-            byId[a.id] = Object.assign({}, a, { path: "", takesUrl: false, takesUri: false, scanOnly: false });
+            byId[a.id] = Object.assign({}, a, { path: "", takesUrl: false, takesUri: false, scanOnly: false,
+                game: Games.isGame(a.categories || [], a.id) });
             out.push(byId[a.id]);
         }
         for (const s of scannedApps) {
@@ -371,6 +375,7 @@ FocusScope {
         return out;
     }
     // One entry per whitelist key / app id (e.g. a distro + a Flatpak Kodi -> first wins)
+    readonly property var drawerApps: installedApps.slice().sort((a, b) => a.name.localeCompare(b.name))
     readonly property var curatedApps: {
         const seen = {};
         // Whitelist order first, then apps found by their categories alphabetically
@@ -396,24 +401,13 @@ FocusScope {
     }
     readonly property var pinnedIds: readList(Plasmoid.configuration.pinnedApps)
     readonly property var hiddenKeys: readList(Plasmoid.configuration.hiddenApps)
-    // Every launchable app (media or not), for apps added by hand
-    readonly property var everyApp: {
-        const out = [];
-        for (let i = 0; i < allInst.count; ++i) {
-            const o = allInst.objectAt(i);
-            if (o && o.info.storageId) {
-                out.push(o.info);
-            }
-        }
-        return out;
-    }
     readonly property var yourApps: {
         const list = curatedApps.filter(a => hiddenKeys.indexOf(a.key) === -1);
         for (const id of pinnedIds) {
             if (list.some(a => a.id === id)) {
                 continue;
             }
-            const app = installedApps.find(a => a.id === id) ?? everyApp.find(a => a.id === id);
+            const app = installedApps.find(a => a.id === id);
             if (app) {
                 list.push(app);
             }
@@ -436,16 +430,6 @@ FocusScope {
             Plasmoid.configuration.hiddenApps = JSON.stringify(hiddenKeys.concat([app.key]));
         }
     }
-    // App info for an Apps-tab row (application model roles)
-    function appFromModel(m) {
-        return Catalog.describe({
-            name: m.ApplicationNameRole ?? "",
-            icon: m.ApplicationIconRole ?? "",
-            comment: m.ApplicationCommentRole ?? "",
-            storageId: m.ApplicationStorageIdRole ?? "",
-            categories: m.ApplicationCategoriesRole ?? []
-        });
-    }
     readonly property var gameSettings: {
         try {
             const value = JSON.parse(Plasmoid.configuration.games);
@@ -458,9 +442,7 @@ FocusScope {
             return { pinned: [], hidden: [], order: [] };
         }
     }
-    readonly property var gameLibrary: Games.library(
-        installedApps.concat(everyApp.filter(app => !installedApps.some(installed => installed.id === app.id))),
-        gameSettings)
+    readonly property var gameLibrary: Games.library(installedApps, gameSettings)
     function editGame(app, add) {
         Plasmoid.configuration.games = JSON.stringify(Games.edit(gameSettings, app.id, add));
     }
@@ -561,7 +543,9 @@ FocusScope {
         }, returnTo);
     }
     readonly property var videoApps: {
-        const apps = Catalog.videoDesktopAdapters.map(key => appByKey(key)).filter(app => app && app.path && app.takesUri);
+        const apps = Catalog.videoDesktopAdapters.map(key => appByKey(key)).filter(app =>
+            app && ((app.path && app.takesUri) || (app.key === "vacuumtube"
+                && app.id === "rocks.shy.VacuumTube")));
         if (xlabytServer) {
             apps.push(xlabytVideoApp);
         }
@@ -597,6 +581,61 @@ FocusScope {
         } else {
             launchApp(app.storageId, app.name, app.icon);
         }
+    }
+
+    function storeRequest(args, callback) {
+        const helper = 'python3 -I "${XDG_DATA_HOME:-$HOME/.local/share}/fedoratv/scripts/fedoratv-store.py"';
+        run(helper + " " + args.map(q).join(" "), (code, output) => {
+            let payload;
+            try {
+                payload = code === 0 ? JSON.parse(output) : { error: i18n("The Store helper failed.") };
+            } catch (err) {
+                payload = { error: i18n("The Store helper returned an invalid response.") };
+            }
+            callback(payload);
+        });
+    }
+
+    function openStoreApp(app) {
+        if (app.ref) {
+            if (pendingTitleLaunch) {
+                return;
+            }
+            Plasmoid.showAppLaunchScreen(app.name, app.desktop?.icon || "application-x-executable");
+            run("flatpak run " + (app.scope === "user" ? "--user " : "--system ") + q(app.ref));
+        } else if (app.desktop) {
+            openApp(app.desktop);
+        } else if (app.url) {
+            run("gio open " + q(app.url));
+        }
+    }
+
+    function refreshAfterStore(job) {
+        const removed = job.operation === "uninstall" && job.status === "completed" ? job.appId : "";
+        const previous = installedApps.find(app => app.id === removed);
+        scanApps(() => {
+            if (!removed || scannedApps.some(app => app.id === removed)) {
+                return;
+            }
+            const stale = removedStoreIds.includes(removed);
+            if (!stale) {
+                removedStoreIds = removedStoreIds.concat([removed]);
+            }
+            Plasmoid.configuration.pinnedApps = JSON.stringify(pinnedIds.filter(id => id !== removed));
+            Plasmoid.configuration.games = JSON.stringify({
+                pinned: gameSettings.pinned.filter(id => id !== removed),
+                hidden: gameSettings.hidden.filter(id => id !== removed),
+                order: gameSettings.order.filter(id => id !== removed)
+            });
+            const key = previous?.key || removed;
+            if (!curatedApps.some(app => app.id !== removed && app.key === key)) {
+                for (const setting of ["moviePlayer", "seriesPlayer", "youtubePlayer"]) {
+                    if (Plasmoid.configuration[setting] === key) {
+                        Plasmoid.configuration[setting] = "automatic";
+                    }
+                }
+            }
+        });
     }
 
     // ---- Live feeds (fedoratv-feed.py -> ~/.cache/fedoratv/feed.json) -----------
@@ -891,6 +930,8 @@ FocusScope {
             };
             if (app.key === "xlabyt") {
                 runXlabyt("open", item.id, fallback);
+            } else if (app.key === "vacuumtube" && app.id === "rocks.shy.VacuumTube") {
+                run("flatpak run rocks.shy.VacuumTube -- --deeplink " + q(url), fallback);
             } else {
                 run("gio launch " + q(app.path) + " " + q(url), fallback);
             }
@@ -1258,7 +1299,7 @@ FocusScope {
                 cellHeight: tileW * 0.5625 * 1.04 + 92 * root.u
                 topMargin: 8 * root.u
                 bottomMargin: 80 * root.u
-                model: allAppsModel
+                model: root.drawerApps
                 focus: true
                 keyNavigationEnabled: false
                 highlightRangeMode: GridView.ApplyRange
@@ -1268,17 +1309,17 @@ FocusScope {
 
                 delegate: GtvCard {
                     id: gridTile
-                    required property var model
+                    required property var modelData
                     required property int index
                     cardWidth: appsGrid.tileW
                     cardHeight: appsGrid.tileW * 0.5625
                     menuOnHold: true
-                    text: model.ApplicationNameRole ?? ""
-                    subtitle: model.ApplicationCommentRole ?? ""
-                    iconSource: model.ApplicationIconRole ?? ""
+                    text: modelData.name
+                    subtitle: modelData.comment
+                    iconSource: modelData.icon
                     onPointerSelected: appsGrid.currentIndex = index
-                    onActivated: root.launchApp(model.ApplicationStorageIdRole, text, iconSource)
-                    onMenuRequested: root.openAppActions(root.appFromModel(gridTile.model), gridTile)
+                    onActivated: root.openApp(modelData)
+                    onMenuRequested: root.openAppActions(modelData, gridTile)
                 }
 
                 Keys.onUpPressed: (event) => {
@@ -1519,6 +1560,26 @@ FocusScope {
             onStartBridge: root.run('python3 -I "${XDG_DATA_HOME:-$HOME/.local/share}/fedoratv/scripts/fedoratv-music.py"',
                 (code, output) => musicPage.bridgeStarted(code === 0 ? output.trim() : ""))
         }
+
+        GtvStorePage {
+            id: storePage
+            sideMargin: root.sideMargin
+            contentTop: root.contentTop
+            cardWidth: root.cardW
+            cardHeight: root.cardH
+            desktopApps: root.installedApps
+            onNavigateUp: root.focusTabBar()
+            onRequested: (args, callback) => root.storeRequest(args, callback)
+            onAppsChanged: job => root.refreshAfterStore(job)
+            onOpenApp: app => root.openStoreApp(app)
+            onAddApp: (app, games) => {
+                if (games) {
+                    root.editGame(app, true);
+                } else {
+                    root.addToYourApps(app);
+                }
+            }
+        }
     }
 
     // Darkens the area behind the nav bar once Home is scrolled past the hero top
@@ -1584,7 +1645,16 @@ FocusScope {
                 }
             }
 
-            // Main navigation and global search
+            GtvTab {
+                id: tabSearch
+                anchors.verticalCenter: parent.verticalCenter
+                iconName: "search"
+                KeyNavigation.right: tabHome
+                Keys.onDownPressed: root.focusPage()
+                onActivated: root.runAction("search")
+            }
+
+            // Main navigation
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 width: mainTabs.implicitWidth + 12 * root.u
@@ -1597,13 +1667,6 @@ FocusScope {
                     anchors.centerIn: parent
                     spacing: 4 * root.u
 
-                    GtvTab {
-                        id: tabSearch
-                        iconName: "search"
-                        KeyNavigation.right: tabHome
-                        Keys.onDownPressed: root.focusPage()
-                        onActivated: root.runAction("search")
-                    }
                     GtvTab {
                         id: tabHome
                         text: i18n("Home")
@@ -1649,10 +1712,20 @@ FocusScope {
                         text: i18n("Apps")
                         selected: root.currentPage === 2
                         KeyNavigation.left: tabMusic
-                        KeyNavigation.right: tabWatchlist
+                        KeyNavigation.right: tabStore
                         Keys.onDownPressed: root.focusPage()
                         onActiveFocusChanged: if (activeFocus) root.currentPage = 2
                         onActivated: root.openPage(2)
+                    }
+                    GtvTab {
+                        id: tabStore
+                        text: i18n("Store")
+                        selected: root.currentPage === 7
+                        KeyNavigation.left: tabApps
+                        KeyNavigation.right: tabWatchlist
+                        Keys.onDownPressed: root.focusPage()
+                        onActiveFocusChanged: if (activeFocus) root.currentPage = 7
+                        onActivated: root.openPage(7)
                     }
                 }
             }
@@ -1674,7 +1747,7 @@ FocusScope {
                         id: tabWatchlist
                         iconName: "list-add"
                         selected: root.currentPage === 4
-                        KeyNavigation.left: tabApps
+                        KeyNavigation.left: tabStore
                         KeyNavigation.right: tabHomeControl
                         Keys.onDownPressed: if (root.currentPage === 4) root.focusPage()
                         onActivated: root.openPage(4)

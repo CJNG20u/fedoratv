@@ -136,7 +136,7 @@ test("every top bar button dispatches its own destination", () => {
         }
     });
     const destinations = {
-        tabSearch: "search", tabHome: 0, tabLive: 1, tabGames: 5, tabMusic: 6, tabApps: 2,
+        tabSearch: "search", tabHome: 0, tabLive: 1, tabGames: 5, tabMusic: 6, tabApps: 2, tabStore: 7,
         tabWatchlist: 4, tabHomeControl: "kcm_mediacenter_kdeconnect", tabSettings: 3, weatherChip: "weather"
     };
     for (const [id, destination] of Object.entries(destinations)) {
@@ -155,7 +155,7 @@ test("every top bar button dispatches its own destination", () => {
         assert.equal(focused, true);
         assert.equal(routes.at(-1), destination);
     }
-    assert.equal(routes.length, 10);
+    assert.equal(routes.length, 11);
 });
 
 test("focus restoration uses the current page when its previous tile disappears", () => {
@@ -164,11 +164,18 @@ test("focus restoration uses the current page when its previous tile disappears"
     const scope = {
         currentPage, pendingTitleLaunch: false, lastFocus: { visible: false },
         gamesPage: { focusFirst() { restored = "games"; return true; } },
-        homePage: {}, livePage: {}, appsPage: {}, settingsPage: {}, watchlistPage: {}, musicPage: {},
+        homePage: {}, livePage: {}, appsPage: {}, settingsPage: {}, watchlistPage: {}, musicPage: {}, storePage: {},
         Bigscreen: { NavigationSoundEffects: { playMovingSound() {} } }
     };
     const context = vm.createContext(scope);
     vm.runInContext(functionSource(home, "restoreFocus") + "\n" + functionSource(home, "focusPage"), context);
     scope.restoreFocus();
     assert.equal(restored, "games");
+});
+
+test("the primary pill follows the six-page navigation order", () => {
+    const start = home.indexOf("id: mainTabs");
+    const end = home.indexOf("// Secondary pill", start);
+    const ids = Array.from(home.slice(start, end).matchAll(/id: (tab\w+)/g), match => match[1]);
+    assert.deepEqual(ids, ["tabHome", "tabLive", "tabGames", "tabMusic", "tabApps", "tabStore"]);
 });

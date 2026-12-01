@@ -15,6 +15,7 @@ GtvAppTile {
 
     property string text
     property url artworkSource
+    property string statusLine
     property string subtitle
     property var iconSource            // icon name string or QIcon
     property real cardWidth: 280 * u
@@ -151,6 +152,7 @@ GtvAppTile {
         QQC2.Label {
             Layout.fillWidth: true
             text: card.text
+            textFormat: Text.PlainText
             color: card.focused ? "white" : "#bdc1c6"
             font.pixelSize: 22 * card.u
             font.weight: card.focused ? Font.DemiBold : Font.Normal
@@ -160,9 +162,20 @@ GtvAppTile {
         QQC2.Label {
             Layout.fillWidth: true
             text: card.subtitle
-            visible: card.focused && text.length > 0
+            textFormat: Text.PlainText
+            visible: (card.focused || card.statusLine.length > 0) && text.length > 0
             color: "#9aa0a6"
             font.pixelSize: 16 * card.u
+            elide: Text.ElideRight
+            maximumLineCount: 1
+        }
+        QQC2.Label {
+            Layout.fillWidth: true
+            text: card.statusLine
+            textFormat: Text.PlainText
+            visible: text.length > 0
+            color: "#9aa0a6"
+            font.pixelSize: 15 * card.u
             elide: Text.ElideRight
             maximumLineCount: 1
         }

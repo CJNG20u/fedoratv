@@ -22,7 +22,7 @@ fedoratv replaces the KDE Plasma Bigscreen homescreen on Fedora with a Google TV
 
 ## Features
 
-- **Google TV layout** — An edge-to-edge hero across the top of the screen with real backdrops, title logos and gradient scrims. A pill navigation bar (Home · Live · Games · Music · Apps), a "Top picks for you" poster row, a circular "Your apps" row and 10-foot focus rings.
+- **Google TV layout** — An edge-to-edge hero across the top of the screen with real backdrops, title logos and gradient scrims. A pill navigation bar (Home · Live · Games · Music · Apps · Store), a "Top picks for you" poster row, a circular "Your apps" row and 10-foot focus rings.
 - **Live feeds, zero setup** — Top movies and series from Stremio's Cinemeta for the hero and Top picks. Your installed Stremio / Nuvio / xFlowLab add-on catalogs become rows. **Trending on YouTube** comes from public Piped/Invidious APIs with an RSS fallback and opens in FreeTube.
 - **Open a recommended title directly** — The hero, Top picks, and add-on title rows open in the first installed app in the media catalog's player order. Use Menu on a title to choose a different installed player. xFlowLab opens the movie or series through its registered `xflowlab://` handler, using the IMDb ID when available and the TMDB ID otherwise. If the title has no usable link or the system cannot open it, Fedora TV launches xFlowLab normally. Stremio supports [title detail links](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/api/responses/meta.links.md). Your apps opens applications normally.
 - **Automatic media-app detection** — Scans regular apps, Flatpaks (user and system) and whitelisted AppImages. Any app whose launcher says it's for video, audio, TV or music lands on Home; editors, recorders, mixers, settings and web browsers stay in the Apps tab. Favourites like Stremio, Nuvio, xStreamLab and Kodi always come first.
@@ -148,6 +148,39 @@ for fullscreen playback controls. Audio continues when you switch tabs.
 Seeking depends on the server's byte-range support and installed codecs.
 The Songs view uses the server's empty-query search support.
 
+## Store
+
+The Store uses the optional Fedora `flatpak` package. Choose **Enable Flathub**
+to add the official Flathub remote for your user, then open an app card to
+install it. Installed Apps and Available Updates show both user and default
+system installations. Update All applies available app updates in both
+locations. System updates or removals may need permissions that your system
+administrator controls. Uninstall asks for confirmation and keeps app data.
+A cancellation stops the remaining work and refreshes installed app status.
+
+| Category | Catalog |
+| --- | --- |
+| Movies and TV | Stremio, Plex HTPC, Jellyfin Desktop, Kodi |
+| YouTube | VacuumTube, FreeTube, Red |
+| Gaming | Steam, Heroic Games Launcher, Lutris, Bottles, RetroArch, Moonlight |
+| Music and Media | Spotify, VLC, Elisa |
+| Browser shortcuts | Netflix, Disney+, Prime Video, YouTube |
+
+VacuumTube, FreeTube and Red are independent YouTube clients. Steam and Spotify
+are available through community Flatpak packages. Nuvio links to the
+[upstream Linux downloads](https://github.com/NuvioMedia/NuvioDesktop/releases/latest).
+xFlowLab can be opened if already installed and is unavailable for installation
+through the Store. Browser shortcuts use the default browser. Streaming
+services may require DRM support, compatible hardware, an account or a
+subscription.
+
+The Store uses local AppStream metadata for screenshots and other available
+details. Availability varies by architecture and remote. After installing,
+open the app or add it to Your Apps or Games from the app detail screen.
+Streaming and YouTube player selectors use the updated desktop app list.
+Add or update entries in `scripts/fedoratv-store-catalog.json` and verify package
+IDs on Flathub before making an entry installable.
+
 ## Customizing
 
 - **Weather city** — Focus the weather chip (Right from the Settings gear) and press OK, or open Settings → Weather.
@@ -209,7 +242,7 @@ The automated tests simulate task and dispatch events and check the URIs for 50 
 
 ## Privacy
 
-- **Network requests** — fedoratv contacts Stremio's Cinemeta, metahub.space (artwork), Piped/Invidious instances, i.ytimg.com and YouTube RSS, Open-Meteo (weather, plus your city name for geocoding), and any add-ons you already installed in Stremio, Nuvio or xFlowLab.
+- **Network requests** — fedoratv contacts Stremio's Cinemeta, metahub.space (artwork), Piped/Invidious instances, i.ytimg.com and YouTube RSS, Open-Meteo (weather, plus your city name for geocoding), and any add-ons you already installed in Stremio, Nuvio or xFlowLab. Optional Music connects to your configured Subsonic server. Store metadata and operations use your configured Flatpak remotes.
 - **Add-on URLs** can contain account tokens. They are read locally and never written to the cache or logs.
 
 ## Related

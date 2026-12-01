@@ -9,7 +9,7 @@ const launchers = [
 ];
 
 function isGame(categories, id) {
-    return categories.some(category => category === "Game" || category === "Emulator")
+    return Array.from(categories || []).some(category => category === "Game" || category === "Emulator")
         || launchers.includes(id.toLowerCase().replace(/\.desktop$/, ""));
 }
 

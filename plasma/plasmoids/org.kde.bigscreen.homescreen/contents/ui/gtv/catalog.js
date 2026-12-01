@@ -30,6 +30,7 @@ var curated = [
     { key: "xlab-tv",      match: ["xstreamlab", "xstream-lab", "xstream lab", "xlab-tv", "xlabtv", "xlab tv", "xlab.tv"],
                                                                                   tag: "LIVE TV",      tagline: "Live channels and the TV guide" },
     { key: "youtube",      match: ["youtube"],                                    tag: "VIDEO",        tagline: "Videos, music and live streams" },
+    { key: "vacuumtube",   match: ["vacuumtube"],                                   tag: "VIDEO",        tagline: "YouTube Leanback on the big screen" },
     { key: "freetube",     match: ["freetube"],                                   tag: "VIDEO",        tagline: "YouTube without the tracking" },
     { key: "plex",         match: ["tv.plex", "plex"],                            tag: "STREAMING",    tagline: "Your media, plus free movies and live TV" },
     { key: "jellyfin",     match: ["jellyfin"],                                   tag: "STREAMING",    tagline: "Stream from your personal media server" },
@@ -97,7 +98,7 @@ function preferredPlayer(apps, key) {
 }
 
 // Desktop adapters receive the canonical YouTube watch URL as a URI argument.
-var videoDesktopAdapters = ["freetube", "youtube"];
+var videoDesktopAdapters = ["freetube", "youtube", "vacuumtube"];
 
 function youtubeLink(item) {
     return typeof item.id === "string" && /^[A-Za-z0-9_-]{11}$/.test(item.id)
@@ -224,6 +225,7 @@ function describe(info) {
         icon: info.icon,
         comment: info.comment,
         storageId: info.storageId,
+        categories: info.categories,
         id: id,
         rank: idx >= 0 ? idx : (byCategory ? curated.length : -1),
         curated: media,
