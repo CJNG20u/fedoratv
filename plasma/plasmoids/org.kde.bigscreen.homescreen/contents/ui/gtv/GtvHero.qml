@@ -69,7 +69,7 @@ FocusScope {
             required property int modelData
             visible: false
             asynchronous: true
-            sourceSize.width: 1280
+            sourceSize.width: hero.backdropTextureWidth
             source: hero.artFor(hero.previewItems[hero.previewIndex + modelData], true)
         }
     }
@@ -77,6 +77,8 @@ FocusScope {
     property real sideMargin: 96 * u
     // Height of the band at the bottom that the first row overlaps
     property real overlap: 150 * u
+    // Qt Quick geometry is logical pixels; size the decoded backdrop for this screen.
+    readonly property int backdropTextureWidth: Math.max(1, Math.ceil(width * Screen.devicePixelRatio))
     readonly property color pageColor: "#0B0D12"
 
     readonly property real u: Math.max(0.6, Screen.height / 1080)
@@ -221,6 +223,7 @@ FocusScope {
     // ---- Backdrop with cross-fade ------------------------------------------
     // Keep the displayed image on its original layer while the other loads.
     property int displayed: -1
+    property int outgoing: -1
     property int loading: -1
 
     property var artworkRequest: null
@@ -258,6 +261,7 @@ FocusScope {
             if (shown) {
                 shown.finishFade();
             }
+            outgoing = -1;
             loading = next;
             layer.source = source;
             if (loading === next && artworkRequest === request) {
@@ -280,8 +284,9 @@ FocusScope {
             }
             backdropFadeDuration = request.duration;
             layer.z = 1;
-            layer.reveal();
+            outgoing = displayed;
             displayed = layerIndex;
+            layer.reveal();
             commitArtwork(request, request.source);
         } else if (layer.status === Image.Error) {
             loading = -1;
@@ -300,9 +305,10 @@ FocusScope {
         anchors.fill: parent
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
-        sourceSize.width: 1280
+        sourceSize.width: hero.backdropTextureWidth
         transformOrigin: Item.Right
-        visible: hero.displayed >= 0 && status === Image.Ready
+        visible: hero.displayed >= 0 && (hero.displayed === index || hero.outgoing === index)
+            && status === Image.Ready
         opacity: 0
 
         function finishFade() {
@@ -324,6 +330,7 @@ FocusScope {
             to: 1
             duration: hero.backdropFadeDuration
             easing.type: Easing.InOutQuad
+            onFinished: if (hero.displayed === layer.index) hero.outgoing = -1
         }
         NumberAnimation on scale {
             id: pushIn
@@ -336,7 +343,11 @@ FocusScope {
     }
 
     Item {
+        objectName: "heroBackdropViewport"
         anchors.fill: parent
+        // PreserveAspectCrop and the push-in can paint beyond the image item.
+        // Clip artwork only so the hero text, navigation and row overlap stay unchanged.
+        clip: true
         Repeater {
             id: layers
             model: 2

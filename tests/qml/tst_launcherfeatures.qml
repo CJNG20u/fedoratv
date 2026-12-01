@@ -122,6 +122,31 @@ Item {
             compare(hero.current.title, "Carousel");
         }
 
+        function test_backdropUsesDisplayWidthAndClipsCrossfadeLayers() {
+            const viewport = findChild(hero, "heroBackdropViewport");
+            verify(viewport && viewport.clip);
+            compare(viewport.height, hero.height);
+            for (const width of [1920, 2560, 3840]) {
+                hero.width = width;
+                tryVerify(() => hero.backdropTextureWidth >= width);
+                const layers = viewport.children.filter(child => child.sourceSize !== undefined);
+                compare(layers.length, 2);
+                for (const layer of layers) {
+                    compare(layer.sourceSize.width, hero.backdropTextureWidth);
+                }
+            }
+            hero.width = Qt.binding(() => scene.width);
+
+            picks.currentIndex = 1;
+            picks.forceActiveFocus();
+            tryCompare(hero, "previewItem", picks.model[1]);
+            tryCompare(hero, "outgoing", -1);
+            const layers = viewport.children.filter(child => child.sourceSize !== undefined);
+            compare(layers.filter(layer => layer.visible).length, 1);
+            hero.forceActiveFocus();
+            tryCompare(hero, "previewItem", null);
+        }
+
         function test_previewUsesMatchingMetadataAndRecoversMissingBackdrop() {
             const original = hero.artSource;
             const card = picks.model[2].backdrop;

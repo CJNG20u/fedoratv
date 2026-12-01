@@ -1,7 +1,10 @@
 import runpy
+import struct
+import tempfile
+import zlib
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 
 FEED = Path(__file__).resolve().parents[1] / "scripts/fedoratv-feed.py"
@@ -13,6 +16,7 @@ class TitleFeedTest(unittest.TestCase):
         self.title_item = self.feed["title_item"]
         artwork = patch.dict(self.title_item.__globals__, {
             "fetch_image": lambda *args: "image.jpg",
+            "fetch_backdrop": lambda url: "backdrop.jpg" if url else "",
             "make_card": lambda *args: "card.jpg",
         })
         artwork.start()
@@ -36,6 +40,7 @@ class TitleFeedTest(unittest.TestCase):
     def test_top_pick_retains_full_backdrop_and_matching_logo(self):
         with patch.dict(self.title_item.__globals__, {
             "fetch_image": lambda url, *args: url,
+            "fetch_backdrop": lambda url: url,
             "make_card": lambda key, *args: key,
         }):
             item = self.title_item({"id": "tt123", "name": "Current title", "type": "movie",
@@ -56,6 +61,44 @@ class TitleFeedTest(unittest.TestCase):
     def test_ignores_invalid_ids(self):
         item = self.title_item({"id": "local:42", "imdbId": "tt1/2", "tmdb_id": -1}, "Addon")
         self.assertEqual((item["type"], item["imdbId"], item["tmdbId"], item["deeplink"]), ("", "", "", ""))
+
+
+class BackdropCacheTest(unittest.TestCase):
+    def test_keeps_original_4k_bytes_and_does_not_reuse_720p_cache(self):
+        feed = runpy.run_path(str(FEED))
+        fetch = feed["fetch_backdrop"]
+        url = "https://example.com/backdrop.png"
+
+        def chunk(name, data):
+            return (struct.pack(">I", len(data)) + name + data
+                    + struct.pack(">I", zlib.crc32(name + data)))
+
+        # A lossless 4K grayscale fixture with a different format from the old JPEG.
+        width, height = 3840, 2160
+        original = (b"\x89PNG\r\n\x1a\n"
+                    + chunk(b"IHDR", struct.pack(">2I5B", width, height, 8, 0, 0, 0, 0))
+                    + chunk(b"IDAT", zlib.compress(bytes((width + 1) * height)))
+                    + chunk(b"IEND", b""))
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory)
+            images = cache / "img"
+            images.mkdir()
+            legacy = images / feed["cache_name"](url + str((1280, 720)), ".jpg")
+            legacy.write_bytes(b"old cropped backdrop")
+            download = Mock(return_value=original)
+            decoder = Mock()
+            decoder.open.return_value = MagicMock()
+            with patch.dict(fetch.__globals__, {
+                "IMG": images, "BACKDROPS": cache / "backdrops-v1",
+                "get": download, "pil": lambda: (decoder,),
+            }):
+                result = Path(fetch(url))
+                self.assertEqual(result.parent, cache / "backdrops-v1")
+                self.assertEqual(result.read_bytes(), original)
+                self.assertEqual(struct.unpack(">2I", result.read_bytes()[16:24]), (3840, 2160))
+                self.assertEqual(Path(fetch(url)), result)
+                download.assert_called_once_with(url)
+                decoder.open.return_value.__enter__.return_value.verify.assert_called_once()
 
 
 class YouTubeFeedTest(unittest.TestCase):

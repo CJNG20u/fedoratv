@@ -5,11 +5,12 @@
 
 Writes a cache the homescreen reads (nothing here is user configuration):
     ~/.cache/fedoratv/feed.json
-    ~/.cache/fedoratv/img/*.jpg|png
+    ~/.cache/fedoratv/img/*.jpg|png (cards, logos and thumbnails)
+    ~/.cache/fedoratv/backdrops-v1/*.img (original backdrop downloads)
 
 Sources
   1. Stremio Cinemeta "top" catalogs (movies + series): hero + "Top picks for you".
-     Real 1280x720 backgrounds, title logos, posters.
+     Original backgrounds, title logos, posters.
   2. Personal catalogs from addons the user already installed in Stremio / Nuvio /
      xCinema / xFlowLab: their local data folders are searched for addon manifest URLs, and
      each addon's browseable catalogs become rows. Addon URLs are never written to
@@ -33,10 +34,12 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 HOME = Path.home()
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "fedoratv"
 IMG = CACHE / "img"
+BACKDROPS = CACHE / "backdrops-v1"
 FEED = CACHE / "feed.json"
 UA = "Mozilla/5.0 (X11; Linux x86_64) fedoratv-feed/2.0"
 FONT_BOLD = "/usr/share/fonts/google-noto/NotoSans-Bold.ttf"
@@ -113,6 +116,32 @@ def fetch_image(url, suffix=".jpg", size=None, mode="RGB"):
         img = cover(img, size)
     save(img, path)
     return str(path)
+
+
+def fetch_backdrop(url):
+    """Cache the original response in a namespace that excludes legacy 720p art."""
+    if not url:
+        return ""
+    path = BACKDROPS / cache_name(url, ".img")
+    if path.exists():
+        return str(path)
+    try:
+        data = get(url)
+        with pil()[0].open(io.BytesIO(data)) as image:
+            image.verify()
+        BACKDROPS.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=BACKDROPS, suffix=".tmp", delete=False) as output:
+            temp = Path(output.name)
+            try:
+                output.write(data)
+                output.close()
+                os.replace(temp, path)
+            finally:
+                temp.unlink(missing_ok=True)
+        return str(path)
+    except Exception as ex:
+        log(f"backdrop failed ({urllib.parse.urlsplit(url).netloc}): {ex}")
+        return ""
 
 
 def cover(img, size):
@@ -252,7 +281,7 @@ def title_item(m, source, catalog_type=""):
                                  tmdb_ref[1] if tmdb_ref else None)
         if re.fullmatch(r"[1-9][0-9]*", str(value))
     ), "")
-    bg = fetch_image(m.get("background", ""), ".jpg", (1280, 720)) if m.get("background") else ""
+    bg = fetch_backdrop(m.get("background", ""))
     logo = fetch_image(m.get("logo", ""), ".png", None, "RGBA") if m.get("logo") else ""
     poster = "" if bg else fetch_image(m.get("poster", ""), ".jpg")
     card = make_card(f"{kind}|{meta_id}|{m.get('name', '')}", m.get("name", ""), bg, logo, poster)
@@ -515,11 +544,12 @@ def main():
     for it in hero + picks + [i for r in rows for i in r.get("items", [])]:
         for k in ("backdrop", "logo", "card"):
             if it.get(k):
-                keep.add(Path(it[k]).name)
-    used_sources = {Path(p).name for p in keep}
-    for f in IMG.iterdir():
-        if f.name not in used_sources and time.time() - f.stat().st_mtime > 3 * 86400:
-            f.unlink(missing_ok=True)
+                keep.add(Path(it[k]))
+    for directory in (IMG, BACKDROPS):
+        if directory.is_dir():
+            for path in directory.iterdir():
+                if path not in keep and time.time() - path.stat().st_mtime > 3 * 86400:
+                    path.unlink(missing_ok=True)
     log(f"wrote {FEED}: hero {len(hero)}, picks {len(picks)}, rows {[r['title'] for r in rows]}")
     return 0
 
