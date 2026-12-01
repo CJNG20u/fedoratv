@@ -1554,6 +1554,7 @@ FocusScope {
 
         GtvMusicPage {
             id: musicPage
+            popupHost: root
             sideMargin: root.sideMargin
             contentTop: root.contentTop
             onNavigateUp: root.focusTabBar()
@@ -1563,6 +1564,7 @@ FocusScope {
 
         GtvStorePage {
             id: storePage
+            popupHost: root
             sideMargin: root.sideMargin
             contentTop: root.contentTop
             cardWidth: root.cardW

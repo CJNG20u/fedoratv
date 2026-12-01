@@ -10,6 +10,7 @@ import "store.js" as Store
 FocusScope {
     id: page
 
+    required property Item popupHost
     required property real sideMargin
     required property real contentTop
     required property real cardWidth
@@ -402,7 +403,8 @@ FocusScope {
 
     QQC2.Popup {
         id: details
-        parent: QQC2.Overlay.overlay
+        objectName: "storeDetailsPopup"
+        parent: page.popupHost
         anchors.centerIn: parent
         width: Math.min(parent.width - 40 * page.u, 1040 * page.u)
         padding: 24 * page.u
@@ -583,7 +585,8 @@ FocusScope {
 
     QQC2.Popup {
         id: confirm
-        parent: QQC2.Overlay.overlay
+        objectName: "storeConfirmPopup"
+        parent: page.popupHost
         anchors.centerIn: parent
         width: Math.min(parent.width - 40 * page.u, 620 * page.u)
         padding: 24 * page.u

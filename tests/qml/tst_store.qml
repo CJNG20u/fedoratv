@@ -3,6 +3,7 @@
 
 import QtQuick
 import QtQuick.Window
+import QtQuick.Controls as QQC2
 import QtTest
 import "../../plasma/plasmoids/org.kde.bigscreen.homescreen/contents/ui/gtv" as Gtv
 
@@ -19,6 +20,7 @@ Item {
     property var requests
     property var openedApp
     property int refreshes
+    property int detailsRequests
 
     // Plasma injects this into the homescreen context.
     function i18n(message, value) {
@@ -28,6 +30,7 @@ Item {
     Gtv.GtvStorePage {
         id: store
         anchors.fill: parent
+        popupHost: scene
         sideMargin: 40
         contentTop: 25
         cardWidth: 180
@@ -40,6 +43,7 @@ Item {
                     catalog: [{ id: scene.appId, name: "VacuumTube", kind: "flatpak", featured: true }] });
                 break;
             case "details":
+                scene.detailsRequests++;
                 reply({});
                 break;
             case "start":
@@ -71,6 +75,8 @@ Item {
             scene.requests = [];
             scene.openedApp = null;
             scene.refreshes = 0;
+            scene.detailsRequests = 0;
+            failOnWarning(/QML Popup|ReferenceError|TypeError/);
             store.job = {};
             store.refresh();
             store.focusFirst();
@@ -84,6 +90,23 @@ Item {
 
         function focusedAction(text) {
             tryVerify(() => scene.Window.window.activeFocusItem?.text === text);
+        }
+
+        function verifyPopup(name, action) {
+            const popup = findChild(store, name);
+            verify(popup);
+            compare(popup.parent, scene);
+            tryCompare(popup, "visible", true);
+            tryCompare(popup, "opened", true);
+            compare(popup.contentItem.Window.window, scene.Window.window);
+            verify(QQC2.Overlay.overlay);
+            let item = popup.contentItem;
+            while (item && item !== QQC2.Overlay.overlay) {
+                item = item.parent;
+            }
+            compare(item, QQC2.Overlay.overlay);
+            focusedAction(action);
+            return popup;
         }
 
         function finish(status, message) {
@@ -117,8 +140,9 @@ Item {
             keyClick(Qt.Key_Left);
             focusedAction("Uninstall");
             keyClick(Qt.Key_Select);
-            focusedAction("Keep app");
+            const confirmation = verifyPopup("storeConfirmPopup", "Keep app");
             keyClick(Qt.Key_Back);
+            tryCompare(confirmation, "visible", false);
             focusedAction("Uninstall");
             keyClick(Qt.Key_Left);
             keyClick(Qt.Key_Select);
@@ -185,11 +209,15 @@ Item {
             } else if (data.key) {
                 keyClick(data.key);
             } else {
+                store.focusFirst();
+                verify(!card.activeFocus);
                 mouseClick(card, 40, 40);
             }
-            tryVerify(() => store.dialogOpen);
+            const popup = verifyPopup("storeDetailsPopup", "Install");
+            compare(scene.detailsRequests, 1);
             compare(store.selected.id, scene.appId);
             keyClick(Qt.Key_Escape);
+            tryCompare(popup, "visible", false);
             tryVerify(() => card.activeFocus);
         }
     }

@@ -11,6 +11,7 @@ import "music.js" as Music
 FocusScope {
     id: page
 
+    required property Item popupHost
     required property real sideMargin
     required property real contentTop
     signal navigateUp()
@@ -579,7 +580,7 @@ FocusScope {
     QQC2.Popup {
         id: settings
         property string message: ""
-        parent: QQC2.Overlay.overlay
+        parent: page.popupHost
         anchors.centerIn: parent
         width: Math.min(parent.width - 40, 660 * page.u)
         modal: true
@@ -653,7 +654,7 @@ FocusScope {
 
     QQC2.Popup {
         id: nowPlaying
-        parent: QQC2.Overlay.overlay
+        parent: page.popupHost
         anchors.centerIn: parent
         width: parent.width
         height: parent.height
