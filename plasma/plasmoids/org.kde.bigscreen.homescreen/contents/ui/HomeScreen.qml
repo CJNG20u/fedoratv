@@ -455,11 +455,16 @@ FocusScope {
     }
 
     function chooseSetting(title, options, key, returnTo) {
+        showSettingChoices(title, options, Plasmoid.configuration[key],
+            value => { Plasmoid.configuration[key] = value; }, returnTo);
+    }
+
+    function showSettingChoices(title, options, selected, onSelected, returnTo) {
         actionsPopup.item = { title: title };
         actionsPopup.actions = options.map(option => ({
             text: option.name,
-            icon: (Plasmoid.configuration[key] === option.key) ? "dialog-ok-apply" : option.icon,
-            run: () => { Plasmoid.configuration[key] = option.key; }
+            icon: selected === option.key ? "dialog-ok-apply" : option.icon,
+            run: () => onSelected(option.key)
         }));
         actionsPopup.returnTo = returnTo;
         actionsPopup.open();
@@ -473,6 +478,22 @@ FocusScope {
     readonly property var browserVideoApp: ({ key: "browser", name: i18n("Default Browser"), icon: "internet-web-browser" })
     readonly property var xlabytVideoApp: ({ key: "xlabyt", name: "xLab YT", icon: "video-x-generic" })
     property string xlabytServer: ""
+    property string youtubeSource: "automatic"
+
+    function chooseYouTubeSource(returnTo) {
+        showSettingChoices(i18n("YouTube feed"), [
+            { key: "automatic", name: i18n("Automatic"), icon: "view-refresh" },
+            { key: "public", name: i18n("Public Trending"), icon: "applications-internet" },
+            { key: "xlabyt", name: i18n("xLab YT Recommendations"), icon: "network-server" }
+        ], youtubeSource, value => {
+            root.runXlabyt("save-source", value, code => {
+                if (code === 0) {
+                    root.youtubeSource = value;
+                    root.refreshFeed();
+                }
+            });
+        }, returnTo);
+    }
     readonly property var videoApps: {
         const apps = Catalog.videoDesktopAdapters.map(key => appByKey(key)).filter(app => app && app.path && app.takesUri);
         if (xlabytServer) {
@@ -532,10 +553,18 @@ FocusScope {
         triggeredOnStart: true
         onTriggered: root.loadFeed()
     }
+    function refreshFeed() {
+        run("systemctl --user start --no-block fedoratv-feed.service");
+        feedRetry.restart();
+    }
     Component.onCompleted: {
         // Ask for fresh feeds now; the cached copy shows meanwhile
-        run("systemctl --user start --no-block fedoratv-feed.service");
-        feedRetry.start();
+        refreshFeed();
+        runXlabyt("read-source", "", (code, out) => {
+            if (code === 0) {
+                root.youtubeSource = out.trim();
+            }
+        });
         runXlabyt("read", "", (code, out) => {
             if (code === 0 && !youtubeDialog.opened) {
                 root.xlabytServer = out.trim();
@@ -583,6 +612,7 @@ FocusScope {
                 id: r.id,
                 title: r.title,
                 kind: r.kind,
+                source: r.source,
                 items: (r.items || []).filter(i => i.card).map(r.kind === "video" ? toVideo : toTitle)
             })).filter(r => r.items.length > 0);
             console.info("fedoratv: feed loaded: hero", heroFeed.length, "picks", topPicks.length,
@@ -1045,7 +1075,8 @@ FocusScope {
                     // "Trending on YouTube" + personal catalogs from installed Stremio/Nuvio addons
                     Repeater {
                         id: feedRepeater
-                        model: root.feedRows
+                        model: root.feedRows.filter(row => row.source !== "xlabyt"
+                            || (root.youtubeSource !== "public" && root.xlabytServer))
                         delegate: GtvRow {
                             id: feedRow
                             required property var modelData
@@ -1242,6 +1273,8 @@ FocusScope {
                             root.chooseTitlePlayer(modelData.action === "moviePlayer", settingCard);
                         } else if (modelData.action === "youtubePlayer") {
                             root.chooseVideoPlayer(settingCard);
+                        } else if (modelData.action === "youtubeSource") {
+                            root.chooseYouTubeSource(settingCard);
                         } else if (modelData.action === "xlabyt") {
                             youtubeDialog.returnTo = settingCard;
                             youtubeDialog.open();
@@ -1279,6 +1312,7 @@ FocusScope {
                             { label: i18n("Movie player"), icon: "video-x-generic", action: "moviePlayer" },
                             { label: i18n("Series player"), icon: "video-x-generic", action: "seriesPlayer" },
                             { label: i18n("YouTube player"), icon: "video-x-generic", action: "youtubePlayer" },
+                            { label: i18n("YouTube feed"), icon: "view-list-video", action: "youtubeSource" },
                             { label: i18n("xLab YT server"), icon: "network-server", action: "xlabyt" },
                             { label: i18n("Weather"),       icon: "weather-few-clouds",             action: "weather" },
                             { label: i18n("Wi-Fi"),         icon: "network-wireless",               action: "kcm_mediacenter_wifi" },
@@ -1568,7 +1602,10 @@ FocusScope {
         parent: root
         server: root.xlabytServer
         operation: (action, value, callback) => root.runXlabyt(action, value, callback)
-        onServerSaved: value => { root.xlabytServer = value; }
+        onServerSaved: value => {
+            root.xlabytServer = value;
+            root.refreshFeed();
+        }
     }
 
     // ---- Actions popup ------------------------------------------------------------

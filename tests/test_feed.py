@@ -1,7 +1,8 @@
+import io
 import runpy
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 FEED = Path(__file__).resolve().parents[1] / "scripts/fedoratv-feed.py"
@@ -76,3 +77,52 @@ class XlabytTest(unittest.TestCase):
         self.assertEqual(launch.call_args.args[0],
                          ["chromium", "--app=http://localhost:5000/watch?url=https%3A%2F%2Fwww.youtube.com"
                           "%2Fwatch%3Fv%3DdQw4w9WgXcQ&tv=1"])
+
+    def test_recommendations_use_the_home_api_and_ignore_invalid_entries(self):
+        recommendations = self.feed["xlabyt_recommendations"]
+        data = {"items": [
+            {"kind": "video", "id": "dQw4w9WgXcQ", "title": "Example", "channel": "Creator",
+             "url": "https://untrusted.example", "thumb": "http://localhost/private"},
+            {"kind": "playlist", "id": "dQw4w9WgXcQ", "title": "Playlist"},
+            {"kind": "short", "id": "bad", "title": "Invalid"},
+            {"kind": "video", "id": "dQw4w9WgXcQ", "title": ""},
+            None,
+        ]}
+        with patch.dict(recommendations.__globals__, {"xlabyt_browse": Mock(return_value=data)}):
+            self.assertEqual(recommendations("https://localhost"), [("dQw4w9WgXcQ", "Example", "Creator")])
+            recommendations.__globals__["xlabyt_browse"].assert_called_once_with("https://localhost", "home", timeout=10)
+        with patch.dict(recommendations.__globals__, {"xlabyt_browse": Mock(side_effect=TimeoutError)}):
+            self.assertEqual(recommendations("https://localhost"), [])
+
+    def test_public_fallback_and_public_only_mode(self):
+        row = self.feed["youtube_row"]
+        personal = [("dQw4w9WgXcQ", "Personal", "")]
+        public = [("abcdefghijk", "Public", "")]
+        for mode, available, expected in (("automatic", True, "xlabyt"), ("xlabyt", True, "xlabyt"),
+                                          ("xlabyt", False, "public"), ("public", True, "public")):
+            with self.subTest(mode=mode, available=available):
+                fetch = Mock(return_value=personal if available else [])
+                with patch.dict(row.__globals__, {
+                    "xlabyt_setting": lambda key: "https://localhost",
+                    "youtube_source": lambda: mode,
+                    "xlabyt_recommendations": fetch,
+                    "yt_from_piped": lambda: [],
+                    "yt_from_invidious": lambda: [],
+                    "yt_from_rss": lambda: public,
+                    "youtube_cards": lambda vids, title, source: (title, source) if vids else None,
+                }):
+                    title, source = row()
+                self.assertEqual(source, expected)
+                self.assertEqual(title, "Recommended on YouTube" if source == "xlabyt" else "Trending on YouTube")
+                self.assertEqual(fetch.call_count, 0 if mode == "public" else 1)
+
+    def test_api_request_keeps_authentication_on_the_server(self):
+        browse = self.feed["xlabyt_browse"]
+        opener = Mock()
+        opener.open.return_value = io.BytesIO(b'{"items": []}')
+        with patch("urllib.request.build_opener", return_value=opener):
+            self.assertEqual(browse("https://localhost:5000/?tv=1", "home", timeout=10), {"items": []})
+        request = opener.open.call_args.args[0]
+        self.assertEqual(request.full_url, "https://localhost:5000/api/browse?kind=home")
+        self.assertFalse(request.has_header("Cookie"))
+        self.assertFalse(request.has_header("Authorization"))

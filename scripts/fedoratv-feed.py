@@ -14,9 +14,8 @@ Sources
      xCinema / xFlowLab: their local data folders are searched for addon manifest URLs, and
      each addon's browseable catalogs become rows. Addon URLs are never written to
      the cache or logs (they can contain account tokens).
-  3. "Trending on YouTube": Piped / Invidious public APIs. If all are down, the
-     latest uploads of a few large channels via YouTube's own RSS feeds
-     ("Latest on YouTube").
+  3. YouTube recommendations from an optional xLab YT server, or public videos
+     from Piped, Invidious and YouTube RSS.
 
 Run by fedoratv-feed.timer (at login and hourly). By hand:  ~/.local/share/fedoratv/scripts/fedoratv-feed.py -v
 """
@@ -110,6 +109,14 @@ def xlabyt_setting(key, default=""):
         return default
 
 
+YOUTUBE_SOURCES = ("automatic", "public", "xlabyt")
+
+
+def youtube_source():
+    source = xlabyt_setting("source", "automatic")
+    return source if source in YOUTUBE_SOURCES else "automatic"
+
+
 def write_xlabyt_setting(key, value):
     subprocess.run(["kwriteconfig6", "--file", "fedoratvrc", "--group", "YouTube",
                     "--key", key, "--", value], check=True, timeout=3)
@@ -167,6 +174,10 @@ def xlabyt_command(args):
         action = args[0]
         if action == "read":
             print(xlabyt_setting("server"))
+        elif action == "read-source":
+            print(youtube_source())
+        elif action == "save-source" and args[1] in YOUTUBE_SOURCES:
+            write_xlabyt_setting("source", args[1])
         elif action == "save":
             value = xlabyt_base(args[1]) if args[1] else ""
             write_xlabyt_setting("server", value)
@@ -512,12 +523,31 @@ def yt_from_rss():
     return [(v, t, a) for _p, v, t, a in entries]
 
 
+def xlabyt_recommendations(server):
+    try:
+        data = xlabyt_browse(server, "home", timeout=10)
+    except (OSError, ValueError):
+        log("youtube: xLab YT recommendations unavailable")
+        return []
+    return [(entry["id"], entry["title"], str(entry.get("channel") or ""))
+            for entry in data["items"]
+            if isinstance(entry, dict) and entry.get("kind") in ("video", "short")
+            and isinstance(entry.get("id"), str) and YT_ID.fullmatch(entry["id"])
+            and isinstance(entry.get("title"), str) and entry["title"].strip()]
+
+
 def youtube_row():
-    vids, title = yt_from_piped(), "Trending on YouTube"
-    if not vids:
-        vids = yt_from_invidious()
-    if not vids:
-        vids, title = yt_from_rss(), "Latest on YouTube"
+    if youtube_source() != "public":
+        server = xlabyt_setting("server")
+        if server:
+            row = youtube_cards(xlabyt_recommendations(server), "Recommended on YouTube", "xlabyt")
+            if row:
+                return row
+    vids = yt_from_piped() or yt_from_invidious() or yt_from_rss()
+    return youtube_cards(vids, "Trending on YouTube", "public")
+
+
+def youtube_cards(vids, title, source):
     vids = [v for v in vids if YT_ID.match(v[0] or "")]
     seen, uniq = set(), []
     for v in vids:
@@ -543,7 +573,7 @@ def youtube_row():
     with cf.ThreadPoolExecutor(6) as ex:
         items = [i for i in ex.map(build, uniq) if i]
     log(f"youtube: {len(items)} items ({title})")
-    return {"id": "youtube", "title": title, "kind": "video", "items": items} if items else None
+    return {"id": "youtube", "title": title, "kind": "video", "source": source, "items": items} if items else None
 
 
 # ---------------------------------------------------------------- main
@@ -575,7 +605,8 @@ def main():
     if not hero and previous.get("hero"):
         hero, picks = previous.get("hero", []), previous.get("picks", [])
     if yt is None:
-        yt = next((r for r in previous.get("rows", []) if r.get("id") == "youtube"), None)
+        yt = next((r | {"title": "Trending on YouTube"} for r in previous.get("rows", [])
+                   if r.get("id") == "youtube" and r.get("source", "public") == "public"), None)
     if yt:
         rows.insert(0, yt)
 
