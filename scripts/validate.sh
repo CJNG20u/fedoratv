@@ -12,8 +12,9 @@
 #  - [missing-property]  only on Plasma::Applet (Plasmoid.applicationListModel etc., same reason)
 #                        or QObject (Instantiator.objectAt(...).info)
 #  - [unused-imports]
-# Also fails if qmllint silently skips a file. qmllint 6.11 does that for some
-# closure patterns. A copy of each file with a planted undefined name must be flagged.
+# Also fails if qmllint silently skips a file. Qt 6.11.2 skips JavaScript analysis
+# for let/const declarations inside nested callbacks, so affected callbacks use var.
+# A copy of each file with a planted undefined name must be flagged.
 set -u
 STRICT=1
 if [ "${1:-}" = "--syntax-only" ]; then STRICT=0; shift; fi

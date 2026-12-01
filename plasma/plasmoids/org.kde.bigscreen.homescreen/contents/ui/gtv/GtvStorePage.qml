@@ -60,7 +60,7 @@ FocusScope {
             reading = false;
             notice = result.error || (result.warnings || []).join(" ");
             if (result.catalog) {
-                const removed = job.status === "completed" && job.operation === "uninstall"
+                var removed = job.status === "completed" && job.operation === "uninstall"
                     && selected?.id === job.appId && selected?.scope === job.scope;
                 snapshot = result;
                 if (removed && details.opened && !uninstallButton.visible) {

@@ -455,7 +455,7 @@ FocusScope {
             if (root.currentPage !== 5) {
                 return;
             }
-            const index = Games.search(root.gameLibrary, gameSearch.text).findIndex(app => app.id === id);
+            var index = Games.search(root.gameLibrary, gameSearch.text).findIndex(app => app.id === id);
             if (index >= 0) {
                 gamesRow.currentIndex = index;
             }
@@ -586,7 +586,7 @@ FocusScope {
     function storeRequest(args, callback) {
         const helper = 'python3 -I "${XDG_DATA_HOME:-$HOME/.local/share}/fedoratv/scripts/fedoratv-store.py"';
         run(helper + " " + args.map(q).join(" "), (code, output) => {
-            let payload;
+            var payload;
             try {
                 payload = code === 0 ? JSON.parse(output) : { error: i18n("The Store helper failed.") };
             } catch (err) {
@@ -617,7 +617,7 @@ FocusScope {
             if (!removed || scannedApps.some(app => app.id === removed)) {
                 return;
             }
-            const stale = removedStoreIds.includes(removed);
+            var stale = removedStoreIds.includes(removed);
             if (!stale) {
                 removedStoreIds = removedStoreIds.concat([removed]);
             }
@@ -627,9 +627,9 @@ FocusScope {
                 hidden: gameSettings.hidden.filter(id => id !== removed),
                 order: gameSettings.order.filter(id => id !== removed)
             });
-            const key = previous?.key || removed;
+            var key = previous?.key || removed;
             if (!curatedApps.some(app => app.id !== removed && app.key === key)) {
-                for (const setting of ["moviePlayer", "seriesPlayer", "youtubePlayer"]) {
+                for (var setting of ["moviePlayer", "seriesPlayer", "youtubePlayer"]) {
                     if (Plasmoid.configuration[setting] === key) {
                         Plasmoid.configuration[setting] = "automatic";
                     }

@@ -82,7 +82,7 @@ FocusScope {
                 done(i18n("The local music service is unavailable."), {});
                 return;
             }
-            let payload;
+            var payload;
             try {
                 payload = JSON.parse(xhr.responseText);
             } catch (err) {
@@ -182,7 +182,7 @@ FocusScope {
             loading = false;
             notice = error;
             if (!error) {
-                const data = Music.unpack(request, result);
+                var data = Music.unpack(request, result);
                 items = items.concat(data.items);
                 more = data.paginated;
                 offset += Music.pageSize;
