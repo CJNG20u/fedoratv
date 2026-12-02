@@ -22,6 +22,7 @@ GtvAppTile {
     property real cardWidth: 280 * u
     property real cardHeight: 158 * u
     property bool showLabel: true
+    property bool hoverHighlighted: false
     // Glass look ("Your apps"): 1px rgba(255,255,255,0.14) edge highlight,
     // brighter top sheen and a soft radial glow behind the icon
     property bool glass: false
@@ -35,7 +36,7 @@ GtvAppTile {
 
     width: cardWidth
     height: padTop + cardHeight + labelArea
-    z: focused ? 10 : 0
+    z: focused ? 10 : hoverHighlighted ? 9 : 0
     activeFocusOnTab: true
 
     readonly property color accent: "#3c4043"
@@ -58,7 +59,7 @@ GtvAppTile {
         shadow.yOffset: card.focused ? 8 * card.u : 2 * card.u
         shadow.color: Qt.rgba(0, 0, 0, card.focused ? 0.5 : 0.3)
 
-        scale: card.activeFocus ? 1.07 : 1.0
+        scale: card.focused || card.hoverHighlighted ? 1.07 : 1.0
         Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
 
         // Soft inner glow behind the icon, tinted by the icon colour

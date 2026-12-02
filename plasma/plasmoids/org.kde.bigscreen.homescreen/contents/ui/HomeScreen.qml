@@ -1885,15 +1885,18 @@ FocusScope {
 
             GridView {
                 id: appsGrid
+                // Center each card in its cell so the focus scale has room at
+                // both viewport edges, while keeping the original card positions.
+                readonly property real tileGap: 36 * root.u
                 anchors {
                     fill: parent
                     topMargin: root.contentTop
-                    leftMargin: root.sideMargin
-                    rightMargin: root.sideMargin - 36 * root.u
+                    leftMargin: root.sideMargin - appsGrid.tileGap / 2
+                    rightMargin: root.sideMargin - appsGrid.tileGap / 2
                 }
                 clip: true
-                readonly property int columns: Math.max(3, Math.floor(width / (root.cardW + 36 * root.u)))
-                readonly property real tileW: cellWidth - 36 * root.u
+                readonly property int columns: Math.max(3, Math.floor(width / (root.cardW + tileGap)))
+                readonly property real tileW: cellWidth - tileGap
                 cellWidth: width / columns
                 cellHeight: tileW * 0.5625 * 1.04 + 92 * root.u
                 topMargin: 8 * root.u
@@ -1912,6 +1915,8 @@ FocusScope {
                     required property int index
                     cardWidth: appsGrid.tileW
                     cardHeight: appsGrid.tileW * 0.5625
+                    transform: Translate { x: appsGrid.tileGap / 2 }
+                    hoverHighlighted: gridHover.hovered
                     menuOnHold: true
                     text: modelData.name
                     subtitle: modelData.comment
@@ -1919,6 +1924,8 @@ FocusScope {
                     onPointerSelected: appsGrid.currentIndex = index
                     onActivated: root.openApp(modelData)
                     onMenuRequested: root.openAppActions(modelData, gridTile)
+
+                    HoverHandler { id: gridHover }
                 }
 
                 Keys.onUpPressed: (event) => {
