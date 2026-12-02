@@ -165,12 +165,22 @@ Controls.Popup {
         Layout.minimumHeight: 54 * dialog.u
         font.pixelSize: 23 * dialog.u
         focusPolicy: Qt.ClickFocus
+        hoverEnabled: true
+        contentItem: Text {
+            text: button.text
+            font: button.font
+            color: button.enabled ? "#ffffff" : "#d4d8e0"
+            textFormat: Text.PlainText
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+        }
         background: Rectangle {
             radius: 12 * dialog.u
-            color: button.down ? "#454b57" : button.activeFocus || button.hovered ? "#343943" : "#252932"
+            color: !button.enabled ? "#20232a"
+                : button.down ? "#454b57" : button.activeFocus || button.hovered ? "#343943" : "#252932"
             border.width: button.activeFocus ? Math.max(2, 2.5 * dialog.u) : 0
             border.color: "white"
-            opacity: button.enabled ? 1 : 0.5
         }
         onPressed: {
             if (dialog.view === "actions")

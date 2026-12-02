@@ -240,6 +240,58 @@ Item {
             return focused;
         }
 
+        function verifyUpdateLabel(button, expected) {
+            const label = button.contentItem;
+            compare(label.text, expected);
+            verify(label.visible, expected + " label is hidden");
+            verify(waitForRendering(button), expected + " button did not render");
+            const image = grabImage(scene);
+            const scaleX = image.width / scene.width;
+            const scaleY = image.height / scene.height;
+            const start = button.mapToItem(scene, button.width / 4, button.height / 4);
+            const end = button.mapToItem(scene, button.width * 3 / 4, button.height * 3 / 4);
+            // Count bright pixels where the label sits, away from the white focus outline.
+            let brightPixels = 0;
+            for (let y = Math.ceil(start.y * scaleY); y < end.y * scaleY; ++y) {
+                for (let x = Math.ceil(start.x * scaleX); x < end.x * scaleX; ++x) {
+                    if (image.red(x, y) >= 190 && image.green(x, y) >= 190 && image.blue(x, y) >= 190)
+                        ++brightPixels;
+                }
+            }
+            verify(brightPixels >= 8, expected + " has no visible high-contrast label");
+        }
+
+        function test_updateLabelsRenderAcrossStates() {
+            mouseMove(scene, 5, 5);
+            update.open();
+            tryVerify(() => update.opened);
+            const buttons = update.availableButtons.slice();
+            compare(buttons.map(button => button.text),
+                ["Check for Updates", "Install Update", "View Changes", "Rollback", "Restart Plasma…", "Close"]);
+            const check = updateFocus("Check for Updates");
+            const install = buttons[1];
+            tryCompare(install, "hovered", false);
+            for (const button of buttons)
+                verifyUpdateLabel(button, button.text);
+
+            mouseMove(install, install.width / 2, install.height / 2);
+            tryCompare(install, "hovered", true);
+            verifyUpdateLabel(install, "Install Update");
+            mousePress(install, install.width / 2, install.height / 2);
+            tryCompare(install, "down", true);
+            verifyUpdateLabel(install, "Install Update");
+            mouseRelease(install, install.width / 2, install.height / 2);
+            updateFocus("Cancel");
+            keyClick(Qt.Key_Escape);
+            compare(update.view, "actions");
+
+            scene.updateState = Object.assign({}, scene.updateState, { busy: true });
+            update.refresh(false);
+            tryCompare(check, "enabled", false);
+            for (const button of buttons.filter(button => !button.enabled))
+                verifyUpdateLabel(button, button.text);
+        }
+
         function test_updateNavigationAndChangelog() {
             update.open();
             tryVerify(() => update.opened);
@@ -249,7 +301,7 @@ Item {
             keyClick(Qt.Key_Down);
             updateFocus("View Changes");
             keyClick(Qt.Key_Select);
-            updateFocus("Done");
+            verifyUpdateLabel(updateFocus("Done"), "Done");
             const log = findChild(update.contentItem, "updateChangelog");
             verify(log && log.contentHeight > log.height);
             keyClick(Qt.Key_Down);
@@ -289,7 +341,8 @@ Item {
             const original = update.availableButtons.find(button => button.activeFocus);
             verify(waitForRendering(original));
             mouseClick(original);
-            updateFocus("Cancel");
+            verifyUpdateLabel(updateFocus("Cancel"), "Cancel");
+            verifyUpdateLabel(update.availableButtons[1], data.text);
             compare(update.pendingAction, data.action);
             compare(scene.choices.length, 0);
             keyClick(Qt.Key_Escape);
