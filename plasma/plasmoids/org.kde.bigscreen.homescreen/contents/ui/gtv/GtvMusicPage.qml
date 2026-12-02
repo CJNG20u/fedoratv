@@ -603,8 +603,14 @@ FocusScope {
                 id: server
                 width: parent.width
                 extendedKeyboard: true
-                placeholderText: i18n("HTTPS server URL")
+                placeholderText: i18n("Music server URL")
                 onNavigateDown: username.forceActiveFocus()
+            }
+            QQC2.Label {
+                width: parent.width
+                visible: server.text.trim().toLowerCase().startsWith("http://")
+                wrapMode: Text.WordWrap
+                text: i18n("Local HTTP traffic is unencrypted. Use it only on a trusted network.")
             }
             GtvSearchField {
                 id: username

@@ -209,12 +209,15 @@ country and can differ from the country used by your Steam account.
 
 ## Music
 
-Open Music and choose **Connect music server**. Enter the HTTPS base URL,
+Open Music and choose **Connect music server**. Enter the server base URL,
 username and password for a Navidrome or other Subsonic-compatible server
 that supports token authentication and the relevant library endpoints, then
 choose **Test connection** and **Save**. Press OK in a field for the remote
 keyboard and use **Layout** to switch between lowercase, uppercase and symbols.
-Use the final server URL with a trusted TLS certificate. Use **Disconnect /
+Use the final HTTPS URL with a trusted TLS certificate for public servers.
+On a trusted LAN, Music accepts HTTP URLs with private IPv4 addresses such as
+`http://192.168.1.100:3000`, as well as loopback addresses and `localhost`.
+HTTP traffic is unencrypted. Use **Disconnect /
 Reset** to clear the session and remove saved credentials from an unlocked
 Secret Service collection.
 

@@ -5,6 +5,7 @@
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import re
 import secrets
@@ -42,17 +43,40 @@ ENDPOINTS = {
     "scrobble": {"id", "submission"}, "getCoverArt": {"id", "size"}, "stream": {"id"},
 }
 
+PRIVATE_IPV4_NETWORKS = tuple(map(ipaddress.IPv4Network, (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+)))
+
+
+def allows_http(host):
+    if host == "localhost":
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if isinstance(address, ipaddress.IPv4Address):
+        return address.is_loopback or any(address in network for network in PRIVATE_IPV4_NETWORKS)
+    return address == ipaddress.IPv6Address("::1")
+
 
 class Client:
     def __init__(self, url, username, password):
         try:
-            parts = urlsplit(url.strip())
-            if (parts.scheme != "https" or not parts.hostname or parts.username is not None
-                    or parts.query or parts.fragment or any(ch.isspace() for ch in url.strip())):
+            url = url.strip()
+            if (any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in url)
+                    or any(ch in url for ch in "?#\\")):
                 raise ValueError
-            parts.port
+            parts = urlsplit(url)
+            if (parts.scheme not in ("http", "https") or not parts.hostname
+                    or parts.username is not None or parts.netloc.endswith(":")
+                    or not re.fullmatch(r"(?:\[[^\]]+\]|[^\[\]:]+)(?::[0-9]+)?", parts.netloc)
+                    or parts.port == 0):
+                raise ValueError
         except ValueError:
-            raise MusicError("Enter an HTTPS server URL without credentials, a query or a fragment.") from None
+            raise MusicError("Enter a valid HTTP or HTTPS server URL without credentials, a query or a fragment.") from None
+        if parts.scheme == "http" and not allows_http(parts.hostname):
+            raise MusicError("Use HTTPS unless the server address is private IPv4 or loopback.")
         if not username or not password:
             raise MusicError("Enter a username and password.")
         self.base = parts.geturl().rstrip("/") + "/rest/"
@@ -75,7 +99,10 @@ class Client:
                 raise MusicError("The server refused authentication.") from None
             raise MusicError(f"The music server returned HTTP {err.code}.") from None
         except (URLError, TimeoutError, OSError, ValueError):
-            raise MusicError("Could not reach the music server. Check the connection and TLS certificate.") from None
+            message = "Could not reach the music server. Check the connection."
+            if request.type == "https":
+                message = "Could not reach the music server. Check the connection and TLS certificate."
+            raise MusicError(message) from None
 
     def api(self, method, parameters):
         key = (method, tuple(sorted(parameters.items())))
