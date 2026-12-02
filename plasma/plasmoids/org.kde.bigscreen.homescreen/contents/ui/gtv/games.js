@@ -78,8 +78,8 @@ function normalize(value) {
 }
 
 function rowKeys() {
-    return ["favorites", "recent", "installed", "streaming", "other", "owned",
-        "popular", "top_sellers", "specials", "new_releases"];
+    return ["favorites", "recent", "installed", "streaming", "owned",
+        "popular", "top_sellers", "specials", "new_releases", "other"];
 }
 
 function dashboard(apps, local, personal, feeds, settings) {
@@ -107,7 +107,7 @@ function dashboard(apps, local, personal, feeds, settings) {
             .concat((personal.recent || []).map(steam)),
         owned: (personal.owned || []).map(steam)
     };
-    for (const key of rowKeys().slice(6)) {
+    for (const key of ["popular", "top_sellers", "specials", "new_releases"]) {
         rows[key] = (feeds[key] || []).map(steam);
     }
     rows.other = other.filter(app => !isStreaming(app.id) && !all.has(app.id)).map(add);
