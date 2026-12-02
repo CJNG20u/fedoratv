@@ -12,6 +12,8 @@ Item {
     property string launched: ""
     property string contextTitle: ""
     property var choices: []
+    property var updateState: ({})
+    property var finishUpdateRequest: null
     function i18n(message) { return message; }
 
     Gtv.GtvHero {
@@ -91,10 +93,10 @@ Item {
         returnTo: picks
         request: (action, revision, done) => {
             if (action === "status") {
-                done(0, '{"installed":"old","latest":"new","rollback":true}');
+                done(0, JSON.stringify(scene.updateState));
             } else {
-                scene.choices.push(action);
-                done(0, "");
+                scene.choices.push([action, revision]);
+                scene.finishUpdateRequest = done;
             }
         }
     }
@@ -112,6 +114,11 @@ Item {
             scene.choices = [];
             scene.requests = [];
             scene.canceled = [];
+            scene.updateState = { installed: "old", latest: "new", rollback: true,
+                changes: Array(30).fill("Make System Update accessible with the remote.") };
+            scene.finishUpdateRequest = null;
+            update.state = scene.updateState;
+            update.starting = false;
         }
 
         function test_focusRapidMovementAndActivation() {
@@ -217,21 +224,125 @@ Item {
             verify(picks.activeFocus);
         }
 
-        function test_updateRestartRequiresConfirmation() {
+        function cleanup() {
+            if (update.visible) {
+                update.close();
+                tryVerify(() => !update.visible);
+            }
+        }
+
+        function updateFocus(text) {
+            tryVerify(() => update.availableButtons.some(button => button.activeFocus && button.text === text),
+                1000, "Expected update focus on " + text);
+            const focused = update.availableButtons.find(button => button.activeFocus);
+            verify(focused.background.border.width > 0);
+            verify(!picks.activeFocus);
+            return focused;
+        }
+
+        function test_updateNavigationAndChangelog() {
             update.open();
             tryVerify(() => update.opened);
+            updateFocus("Check for Updates");
             keyClick(Qt.Key_Down);
+            updateFocus("Install Update");
             keyClick(Qt.Key_Down);
+            updateFocus("View Changes");
+            keyClick(Qt.Key_Select);
+            updateFocus("Done");
+            const log = findChild(update.contentItem, "updateChangelog");
+            verify(log && log.contentHeight > log.height);
             keyClick(Qt.Key_Down);
+            verify(log.contentY > 0);
+            keyClick(Qt.Key_Up);
+            compare(log.contentY, 0);
+            keyClick(Qt.Key_PageDown);
+            verify(log.contentY > 0);
+            keyClick(Qt.Key_Space);
+            updateFocus("View Changes");
             keyClick(Qt.Key_Down);
-            keyClick(Qt.Key_Return);
-            verify(update.confirmingRestart);
-            compare(scene.choices.length, 0);
-            keyClick(Qt.Key_Return);
-            compare(scene.choices, ["restart"]);
-            update.close();
+            updateFocus("Rollback");
+            keyClick(Qt.Key_Tab);
+            updateFocus("Restart Plasma…");
+            keyClick(Qt.Key_Tab, Qt.ShiftModifier);
+            updateFocus("Rollback");
+            keyClick(Qt.Key_Right);
+            updateFocus("Rollback");
+            keyClick(Qt.Key_Back);
             tryVerify(() => !update.opened);
-            verify(picks.activeFocus);
+            tryVerify(() => picks.activeFocus);
+        }
+
+        function test_updateConfirmation_data() {
+            return [
+                { tag: "install", steps: 1, action: "install", revision: "new", text: "Install Update" },
+                { tag: "rollback", steps: 3, action: "rollback", revision: "", text: "Roll Back" },
+                { tag: "restart", steps: 4, action: "restart", revision: "", text: "Restart Plasma" }
+            ];
+        }
+
+        function test_updateConfirmation(data) {
+            update.open();
+            tryVerify(() => update.opened);
+            for (let i = 0; i < data.steps; ++i)
+                keyClick(Qt.Key_Down);
+            const original = update.availableButtons.find(button => button.activeFocus);
+            verify(waitForRendering(original));
+            mouseClick(original);
+            updateFocus("Cancel");
+            compare(update.pendingAction, data.action);
+            compare(scene.choices.length, 0);
+            keyClick(Qt.Key_Escape);
+            updateFocus(original.text);
+            keyClick(Qt.Key_Enter);
+            updateFocus("Cancel");
+            compare(scene.choices.length, 0);
+            keyClick(Qt.Key_Down);
+            updateFocus(data.text);
+            keyClick(Qt.Key_Return);
+            compare(scene.choices, [[data.action, data.revision]]);
+            updateFocus("View Changes");
+
+            scene.updateState = Object.assign({}, scene.updateState, { busy: true, message: "Working…" });
+            scene.finishUpdateRequest(0, "");
+            updateFocus("View Changes");
+            keyClick(Qt.Key_Down);
+            updateFocus("Close");
+            keyClick(Qt.Key_Up);
+            updateFocus("View Changes");
+
+            scene.updateState = Object.assign({}, scene.updateState, { busy: false, installed: "new" });
+            update.refresh(false);
+            updateFocus("View Changes");
+            keyClick(Qt.Key_Escape);
+            tryVerify(() => !update.opened);
+            tryVerify(() => picks.activeFocus);
+        }
+
+        function test_updateCheckKeepsFocusInsideWhileSearching() {
+            scene.updateState = { installed: "old" };
+            update.state = scene.updateState;
+            update.open();
+            tryVerify(() => update.opened);
+            updateFocus("Check for Updates");
+            keyClick(Qt.Key_Down);
+            updateFocus("Restart Plasma…");
+            keyClick(Qt.Key_Up);
+            keyClick(Qt.Key_Space);
+            compare(scene.choices, [["check", ""]]);
+            updateFocus("Close");
+
+            scene.updateState = { installed: "old", busy: true };
+            scene.finishUpdateRequest(0, "");
+            updateFocus("Close");
+            scene.updateState = { installed: "old", latest: "new", busy: false };
+            update.refresh(false);
+            updateFocus("Check for Updates");
+            keyClick(Qt.Key_Down);
+            updateFocus("Install Update");
+            keyClick(Qt.Key_Back);
+            tryVerify(() => !update.opened);
+            tryVerify(() => picks.activeFocus);
         }
 
         function test_applicationSearchUsesSharedCard() {

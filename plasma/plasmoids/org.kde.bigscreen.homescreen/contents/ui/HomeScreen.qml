@@ -127,7 +127,7 @@ FocusScope {
     // ---- Back key: content -> nav bar -> Home tab -> home overlay ----------
     Bigscreen.BackHandler.enabled: !titleLaunchOverlay.visible && !tabHome.activeFocus
         && !actionsPopup.opened && !weatherDialog.opened && !youtubeDialog.opened
-        && !searchPage.keyboardOpen && !customizeHome.opened && !systemUpdate.opened
+        && !searchPage.keyboardOpen && !customizeHome.opened && !systemUpdate.visible
         && !musicPage.dialogOpen && !storePage.dialogOpen
     Bigscreen.BackHandler.onActivated: {
         Bigscreen.NavigationRumble.playNavigationRumble();
