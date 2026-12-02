@@ -22,6 +22,39 @@ apps = load("apps")
 
 
 class SteamTests(unittest.TestCase):
+    def test_catalog_filters_to_games_and_normalizes_public_results(self):
+        card = steam.CDN + "/620/hash/capsule_231x87.jpg"
+        portal = (
+            '<a class="search_result_row" href="https://store.steampowered.com/app/620/Portal_2/" '
+            'data-ds-appid="620">'
+            f'<img src="{card}"><span class="title">Portal &amp; Friends</span>'
+            '<div class="discount_final_price free">Free</div></a>'
+        )
+        bundle = ('<a class="search_result_row" href="https://store.steampowered.com/bundle/1/" '
+                  'data-ds-appid="620,400"><span class="title">Bundle</span></a>')
+        with patch.object(steam, "fetch", return_value={
+                "success": 1, "total_count": 3, "results_html": portal + portal + bundle,
+        }) as fetch:
+            self.assertEqual(steam.catalog_search("portal"), [
+                {"appid": "620", "name": "Portal & Friends", "card": card, "free": True},
+            ])
+            self.assertEqual(fetch.call_args.args[0], steam.STORE + "/search/results/")
+            query = fetch.call_args.args[1]
+            self.assertEqual(query["term"], "portal")
+            self.assertEqual(query["category1"], 998)
+            self.assertEqual(query["count"], 30)
+            self.assertNotIn("key", query)
+
+    def test_catalog_empty_malformed_and_offline_are_distinct(self):
+        with patch.object(steam, "fetch", return_value={"success": 1, "results_html": ""}):
+            self.assertEqual(steam.catalog_search("no such game"), [])
+        with patch.object(steam, "fetch", return_value={"success": 1, "results_html": []}):
+            with self.assertRaises(ValueError):
+                steam.catalog_search("portal")
+        with patch.object(steam, "fetch", side_effect=URLError("offline")):
+            with self.assertRaises(URLError):
+                steam.catalog_search("portal")
+
     def setUp(self):
         working = TemporaryDirectory()
         self.addCleanup(working.cleanup)

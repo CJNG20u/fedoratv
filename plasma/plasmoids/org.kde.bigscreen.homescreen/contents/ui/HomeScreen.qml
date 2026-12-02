@@ -126,7 +126,7 @@ FocusScope {
 
     // ---- Back key: content -> nav bar -> Home tab -> home overlay ----------
     Bigscreen.BackHandler.enabled: !titleLaunchOverlay.visible && !tabHome.activeFocus
-        && !actionsPopup.opened && !weatherDialog.opened && !youtubeDialog.opened && !gamesPage.keyboardOpen
+        && !actionsPopup.opened && !weatherDialog.opened && !youtubeDialog.opened
         && !searchPage.keyboardOpen && !customizeHome.opened && !systemUpdate.opened
         && !musicPage.dialogOpen && !storePage.dialogOpen
     Bigscreen.BackHandler.onActivated: {
@@ -193,7 +193,9 @@ FocusScope {
             searchReturnPage = currentPage;
             searchReturnFocus = returnTo;
             openPage(8);
-            refreshSteam(false);
+            refreshSteamLocal();
+            refreshSteamPersonal(false);
+            storePage.prepareSearch();
         }
     }
 
@@ -599,6 +601,10 @@ FocusScope {
                 fetchSteamPublic(force);
             }
         }
+        refreshSteamPersonal(force);
+    }
+    function refreshSteamPersonal(force) {
+        var now = Date.now();
         if (!steamPersonalBusy && (force || now - steamPersonalTime > 30 * 60 * 1000)) {
             var revision = steamAccountRevision;
             steamPersonalTime = now;
@@ -608,8 +614,8 @@ FocusScope {
                 if (revision === steamAccountRevision && !result.error
                         && JSON.stringify(result) !== JSON.stringify(steamPersonal)) {
                     steamPersonal = result;
-                } else if (revision !== steamAccountRevision) {
-                    refreshSteam(false);
+                } else if (revision !== steamAccountRevision && (currentPage === 5 || currentPage === 8)) {
+                    refreshSteamPersonal(false);
                 }
             });
         }
@@ -666,13 +672,13 @@ FocusScope {
             }
         });
     }
-    function launchSteam(action, app) {
+    function launchSteam(action, app, target) {
         steamLaunchPending = true;
         steamRequest(["launch", action, app?.appid || "", app?.client || ""], result => {
             if (!result.launched) {
                 steamLaunchPending = false;
-                if (currentPage === 5 && !actionsPopup.opened) {
-                    showGamePopup(i18n("Steam could not be started"), "", [], lastFocus);
+                if ((currentPage === 5 || currentPage === 8) && !actionsPopup.opened) {
+                    showGamePopup(i18n("Steam could not be started"), "", [], target || lastFocus);
                 }
             }
         });
@@ -699,7 +705,7 @@ FocusScope {
             app.run(target);
         } else if (app.appid) {
             if (app.installed && app.client) {
-                launchSteam("play", app);
+                launchSteam("play", app, target);
             } else if (app.storageId && hasSteam) {
                 steamLaunchPending = true;
                 openApp(app);
@@ -710,6 +716,29 @@ FocusScope {
             steamRequest(["exec", app.executable]);
         } else {
             openApp(app);
+        }
+    }
+    function activateSearchGame(app, target) {
+        if (!app.appid) {
+            activateGame(app, target);
+            return;
+        }
+        switch (Games.steamAction(app, hasSteam)) {
+        case "play": activateGame(app, target); break;
+        case "install": launchSteam("install", app, target); break;
+        case "store": steamWeb("app", app); break;
+        case "setup": openGameActions(app, target, true); break;
+        }
+    }
+    function searchGameLabel(app) {
+        if (!app.appid) {
+            return gameActionLabel(app);
+        }
+        switch (Games.steamAction(app, hasSteam)) {
+        case "play": return i18n("Play");
+        case "install": return i18n("Install");
+        case "store": return i18n("Open Steam Store");
+        default: return i18n("Steam Store and installation options");
         }
     }
     function gameAction(text, icon, run) {
@@ -737,7 +766,7 @@ FocusScope {
         });
         actionsPopup.item = Object.assign({}, actionsPopup.item, { newsId: app.appid });
     }
-    function openGameActions(app, target) {
+    function openGameActions(app, target, fromSearch) {
         if (app.run) {
             return;
         }
@@ -747,8 +776,10 @@ FocusScope {
             actions.push(gameAction(gameActionLabel(app), app.icon, () => activateGame(app, target)));
         }
         if (app.appid) {
-            if (!app.installed && !app.storageId && hasSteam) {
-                actions.push(gameAction(i18n("Install Game"), "download", () => launchSteam("install", app)));
+            if (hasSteam && (fromSearch ? Games.steamAction(app, true) === "install" : !app.installed && !app.storageId)) {
+                actions.push(gameAction(i18n("Install Game"), "download", () => launchSteam("install", app, target)));
+            } else if (fromSearch && !hasSteam) {
+                actions.push(gameAction(i18n("Install Steam"), "download", () => openSteamStoreInstall(target)));
             }
             actions.push(gameAction(i18n("Open Steam Store"), "internet-web-browser", () => steamWeb("app", app)));
             actions.push(gameAction(i18n("View Game News"), "news-subscribe", () => openSteamNews(app, target)));
@@ -799,7 +830,17 @@ FocusScope {
             restoreGameTile(app.id);
         });
     }
-    function openSteamStoreInstall() {
+    function openSteamStoreInstall(target) {
+        if (currentPage === 8) {
+            storePage.openCatalogAppFromSearch("com.valvesoftware.Steam", target, (_, card) => {
+                if (card?.visible) {
+                    card.forceActiveFocus();
+                } else if (root.currentPage === 8) {
+                    searchPage.focusFirst();
+                }
+            });
+            return;
+        }
         currentPage = 7;
         Qt.callLater(() => storePage.openCatalogApp("com.valvesoftware.Steam"));
     }
@@ -1607,14 +1648,36 @@ FocusScope {
             cardWidth: root.posterW
             cardHeight: Math.round(root.posterW * 9 / 16)
             text: modelData.name
-            subtitle: modelData.tagline || ""
-            iconSource: modelData.icon
+            subtitle: modelData.summary || modelData.tagline || ""
+            statusLine: modelData.uid ? storePage.badge(modelData) + " · " + storePage.normalSource(modelData)
+                : modelData.dashboard ? root.searchGameLabel(modelData) : ""
+            iconSource: modelData.uid ? storePage.appIcon(modelData) : modelData.icon
             artworkSource: modelData.dashboard ? (root.fileUrl(modelData.artwork)
-                || root.steamMetadata[modelData.id]?.card || Games.artwork(modelData, "card")) : ""
-            menuOnHold: modelData.dashboard || false
-            onActivated: modelData.dashboard ? root.activateGame(modelData, searchTile) : root.openApp(modelData)
-            onMenuRequested: modelData.dashboard ? root.openGameActions(modelData, searchTile)
-                : root.openAppActions(modelData, searchTile)
+                || root.steamMetadata[modelData.id]?.card || Games.artwork(modelData, "card")) : modelData.artwork || ""
+            menuOnHold: !!(modelData.dashboard || modelData.uid)
+
+            function details() {
+                storePage.showDetails(modelData, searchTile, -1, searchPage.restoreStoreFocus);
+            }
+
+            onActivated: {
+                if (modelData.dashboard) {
+                    root.activateSearchGame(modelData, searchTile);
+                } else if (modelData.uid) {
+                    details();
+                } else {
+                    root.openApp(modelData);
+                }
+            }
+            onMenuRequested: {
+                if (modelData.dashboard) {
+                    root.openGameActions(modelData, searchTile, true);
+                } else if (modelData.uid) {
+                    details();
+                } else {
+                    root.openAppActions(modelData, searchTile);
+                }
+            }
         }
     }
     readonly property real posterRowHeight: Math.round(posterW * 9 / 16) * 1.04 + 64 * u
@@ -2095,6 +2158,8 @@ FocusScope {
             posterHeight: Math.round(root.posterW * 9 / 16)
             apps: root.drawerApps
             games: root.gameLibrary
+            gameSettings: root.gameSettings
+            storeData: storePage.storeData
             history: root.readList(Plasmoid.configuration.searchHistory)
             request: (provider, term, callback) => root.helper("search", [provider, term], callback)
             cancel: source => root.cancelCommand(source)
@@ -2414,7 +2479,7 @@ FocusScope {
             returnTo = null;
             if (target && target.visible && target.enabled) {
                 target.forceActiveFocus();
-            } else if ((root.currentPage === 0 || root.currentPage === 5) && root.focusPage()) {
+            } else if ((root.currentPage === 0 || root.currentPage === 5 || root.currentPage === 8) && root.focusPage()) {
                 return;
             } else {
                 root.focusTabBar();

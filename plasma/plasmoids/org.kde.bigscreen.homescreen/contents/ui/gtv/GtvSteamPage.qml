@@ -16,14 +16,13 @@ FocusScope {
     property string feedStatus
     property bool retryDiscovery: false
     signal retryRequested()
-    readonly property bool keyboardOpen: search.keyboardOpen
-    readonly property var sections: [hero, shortcuts, search].concat(
+    readonly property var sections: [hero, shortcuts].concat(
         Array.from({length: rowsView.count}, (_, i) => rowsView.itemAt(i)).filter(Boolean))
     readonly property var previewRow: {
         if (!visible) {
             return null;
         }
-        const candidates = sections.slice(3);
+        const candidates = sections.slice(2);
         return candidates.find(row => row.hoverIndex >= 0)
             || candidates.find(row => row.activeFocus) || null;
     }
@@ -61,7 +60,7 @@ FocusScope {
     }
 
     function focusGame(id) {
-        for (const row of sections.slice(3)) {
+        for (const row of sections.slice(2)) {
             const index = row.model?.findIndex(app => app.id === id) ?? -1;
             if (index >= 0 && row.visible) {
                 row.currentIndex = index;
@@ -248,27 +247,6 @@ FocusScope {
                 wrapMode: Text.WordWrap
             }
 
-            GtvSearchField {
-                id: search
-                Layout.leftMargin: page.host.sideMargin
-                Layout.preferredWidth: Math.min(stack.width / 2, 500 * page.host.u)
-                placeholderText: i18n("Search games")
-                keyboardParent: page.host
-                Layout.preferredHeight: 46 * page.host.u
-                font.pixelSize: 18 * page.host.u
-                color: "white"
-                placeholderTextColor: "#bdc1c6"
-                background: Rectangle {
-                    radius: height / 2
-                    color: "#232731"
-                    border.color: search.activeFocus ? "white" : "#444956"
-                    border.width: search.activeFocus ? 2 : 1
-                }
-                onNavigateUp: page.host.moveFocus(page.sections, search, -1)
-                onNavigateDown: page.host.moveFocus(page.sections, search, 1)
-                onActiveFocusChanged: if (activeFocus) page.host.ensureVisible(flick, search, 0)
-            }
-
             Repeater {
                 id: rowsView
                 model: rowKeys
@@ -278,18 +256,18 @@ FocusScope {
                     readonly property var entry: page.rows.find(item => item.key === rowKey)
                     objectName: "steamRow-" + rowKey
                     title: page.host.steamRowTitles[rowKey]
-                    readonly property var filtered: Games.search(entry?.items || [], search.text)
-                    onFilteredChanged: {
-                        if (JSON.stringify(model) !== JSON.stringify(filtered)) {
+                    readonly property var games: entry?.items || []
+                    onGamesChanged: {
+                        if (JSON.stringify(model) !== JSON.stringify(games)) {
                             const selectedId = model?.[currentIndex]?.id;
-                            model = filtered;
-                            const index = filtered.findIndex(app => app.id === selectedId);
+                            model = games;
+                            const index = games.findIndex(app => app.id === selectedId);
                             if (index >= 0) {
                                 currentIndex = index;
                             }
                         }
                     }
-                    Component.onCompleted: if (!model) model = filtered
+                    Component.onCompleted: if (!model) model = games
                     sideMargin: page.host.sideMargin
                     cardWidth: page.host.posterW
                     cardHeight: Math.round(cardWidth * 9 / 16)

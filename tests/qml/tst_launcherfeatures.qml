@@ -239,7 +239,7 @@ Item {
             search.focusFirst();
             const query = search.sections()[0];
             query.text = "moon";
-            const apps = search.sections().find(row => row.title === "Applications");
+            const apps = search.sections().find(row => row.title === "Installed applications");
             verify(apps);
             compare(apps.count, 1);
             apps.forceActiveFocus();
@@ -254,24 +254,43 @@ Item {
             search.visible = false;
         }
 
+        function queryAfterOffline() {
+            const query = search.sections()[0];
+            query.text = "calc";
+            tryVerify(() => scene.requests.length === 12);
+            scene.requests[11].done(1, "");
+            verify(findChild(search, "searchRow-apps").visible);
+            search.visible = false;
+            compare(search.pending, 0);
+            compare(scene.canceled.length, 7);
+            scene.requests[8].done(0, '[{"id":"late"}]');
+            compare(Object.keys(search.results).length, 0);
+            query.clear();
+        }
+
         function test_searchDebouncesAndCancelsStaleResults() {
             search.visible = true;
             search.focusFirst();
             keyClick(Qt.Key_A);
             keyClick(Qt.Key_B);
-            tryVerify(() => scene.requests.length === 3);
+            tryVerify(() => scene.requests.length === 4);
             compare(scene.requests[0].token, "movie:ab");
             keyClick(Qt.Key_C);
-            compare(scene.canceled.length, 3);
+            compare(scene.canceled.length, 4);
             scene.requests[0].done(0, '[{"id":"stale"}]');
             compare(Object.keys(search.results).length, 0);
-            tryVerify(() => scene.requests.length === 6);
-            scene.requests[3].done(0, '[{"id":"fresh"}]');
-            scene.requests[4].done(1, "");
-            scene.requests[5].done(0, "[]");
+            tryVerify(() => scene.requests.length === 8);
+            scene.requests[4].done(0, '[{"id":"fresh"},{"id":"fresh"},null]');
+            scene.requests[5].done(0, '{"unexpected":true}');
+            scene.requests[6].done(0, "[]");
+            scene.requests[7].done(1, "");
             compare(search.pending, 0);
-            compare(search.errors, 1);
+            compare(search.errors, 2);
+            compare(search.results.movie.length, 1);
+            verify(!findChild(search, "searchRow-youtube").visible);
+            verify(!findChild(search, "searchRow-steam").visible);
             compare(search.results.movie[0].id, "fresh");
+            queryAfterOffline();
             search.visible = false;
         }
     }

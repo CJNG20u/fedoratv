@@ -55,6 +55,39 @@ function search(data, query) {
     });
 }
 
+function searchApplications(data, desktopApps, query, games) {
+    if (!query) {
+        return { installed: [], available: [] };
+    }
+    const matches = new Set(search(data, query).map(app => app.uid));
+    const installed = [];
+    const available = [];
+    const seen = new Set(games.filter(app => !app.appid || app.storageId).map(app => normalize(app.id)));
+    const terms = query.toLowerCase().split(/\s+/);
+    const matchesDesktop = app => terms.every(term => app.name.toLowerCase().includes(term));
+    const featuredIds = new Set();
+    for (const app of data.featured) {
+        [app.id].concat(app.aliases || []).forEach(id => featuredIds.add(normalize(id)));
+    }
+    const known = data.featured.concat(data.installed.filter(app => !featuredIds.has(normalize(app.id))));
+    for (const app of known) {
+        const ids = [app.id, app.desktop?.id].concat(app.aliases || []).map(normalize).filter(Boolean);
+        if (ids.some(id => seen.has(id)) || (!matches.has(app.uid) && !(app.desktop && matchesDesktop(app.desktop)))) {
+            continue;
+        }
+        ids.forEach(id => seen.add(id));
+        (app.installed ? installed : available).push(app);
+    }
+    for (const app of desktopApps) {
+        const id = normalize(app.id);
+        if (!seen.has(id) && matchesDesktop(app)) {
+            seen.add(id);
+            installed.push(app);
+        }
+    }
+    return { installed: installed.slice(0, 30), available: available.slice(0, 30) };
+}
+
 function status(app) {
     if (app.update) {
         return "update";

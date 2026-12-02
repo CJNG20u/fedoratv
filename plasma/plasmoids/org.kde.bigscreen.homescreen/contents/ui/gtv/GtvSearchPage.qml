@@ -4,7 +4,8 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
-import org.kde.bigscreen as Bigscreen
+import "games.js" as Games
+import "store.js" as Store
 
 FocusScope {
     id: page
@@ -15,10 +16,14 @@ FocusScope {
     property real posterHeight
     property var apps: []
     property var games: []
+    property var gameSettings: Games.normalize({})
+    property var storeData: ({ featured: [], installed: [] })
+    readonly property var gameResults: Games.searchResults(games, results.steam || [], gameSettings, term)
+    readonly property var appResults: Store.searchApplications(storeData, apps, term, games)
     property var history: []
     property var request
     property var cancel
-    property var activeRequests: []
+    property var activeRequests: ({})
     property Component titleDelegate
     property Component videoDelegate
     property Component appDelegate
@@ -39,8 +44,23 @@ FocusScope {
         return true;
     }
 
-    function matches(items) {
-        return term ? items.filter(app => app.name.toLowerCase().includes(term)).slice(0, 30) : [];
+    function restoreStoreFocus(uid, target) {
+        if (!visible) {
+            return;
+        }
+        if (target?.visible && target.modelData?.uid === uid) {
+            target.forceActiveFocus();
+            return;
+        }
+        for (const row of sections().slice(2)) {
+            const index = row.model?.findIndex(item => item?.uid === uid) ?? -1;
+            if (index >= 0) {
+                row.currentIndex = index;
+                row.forceActiveFocus();
+                return;
+            }
+        }
+        focusFirst();
     }
 
     function sections() {
@@ -66,25 +86,54 @@ FocusScope {
     function cancelSearch() {
         ++generation;
         delay.stop();
+        deadline.stop();
         if (cancel) {
-            activeRequests.forEach(cancel);
+            Object.values(activeRequests).forEach(cancel);
         }
-        activeRequests = [];
+        activeRequests = {};
+        pending = 0;
     }
 
-    onTermChanged: {
+    function scheduleSearch() {
         cancelSearch();
         results = {};
         errors = 0;
-        pending = 0;
         if (term && visible) {
             delay.restart();
         }
     }
-    onVisibleChanged: {
-        cancelSearch();
-        if (visible && term) {
-            delay.restart();
+
+    onTermChanged: scheduleSearch()
+    onVisibleChanged: scheduleSearch()
+    Component.onDestruction: cancelSearch()
+
+    function acceptResponse(revision, key, provider, code, output) {
+        if (revision !== generation || !visible) {
+            return;
+        }
+        delete activeRequests[provider];
+        --pending;
+        if (!pending) {
+            deadline.stop();
+        }
+        try {
+            const items = code === 0 ? JSON.parse(output) : null;
+            if (!Array.isArray(items)) {
+                throw new Error("Invalid search response");
+            }
+            const keyField = provider === "steam" ? "appid" : "id";
+            const unique = new Map();
+            for (const item of items.slice(0, 30)) {
+                if (typeof item?.[keyField] === "string" && item[keyField]
+                        && !unique.has(item[keyField])) {
+                    unique.set(item[keyField], item);
+                }
+            }
+            const matches = Array.from(unique.values());
+            results = Object.assign({}, results, { [provider]: matches });
+            cache[key][provider] = { time: Date.now(), items: matches };
+        } catch (_) {
+            ++errors;
         }
     }
 
@@ -93,37 +142,43 @@ FocusScope {
         interval: 320
         onTriggered: {
             const queryText = page.term;
-            const generation = page.generation;
+            const revision = page.generation;
             const key = "$" + queryText;
+            if (!page.cache[key]) {
+                const keys = Object.keys(page.cache);
+                if (keys.length >= 20) {
+                    delete page.cache[keys[0]];
+                }
+                page.cache[key] = {};
+            }
+            const providers = ["movie", "series", "youtube", "steam"];
             const cached = page.cache[key];
-            page.pending = 0;
-            page.errors = 0;
-            if (cached && Date.now() - cached.time < 300000) {
-                page.results = cached.items;
-                return;
+            const missing = providers.filter(provider => {
+                var hit = cached[provider];
+                if (hit && Date.now() - hit.time < 300000) {
+                    page.results = Object.assign({}, page.results, { [provider]: hit.items });
+                    return false;
+                }
+                return true;
+            });
+            page.pending = missing.length;
+            if (page.pending) {
+                deadline.restart();
             }
-            page.pending = 3;
-            page.results = {};
-            for (const provider of ["movie", "series", "youtube"]) {
-                const source = page.request(provider, queryText, (code, out) => {
-                    if (generation !== page.generation) {
-                        return;
-                    }
-                    --page.pending;
-                    if (code === 0) {
-                        page.results = Object.assign({}, page.results, { [provider]: JSON.parse(out) });
-                    } else {
-                        ++page.errors;
-                    }
-                    if (!page.pending && !page.errors) {
-                        if (Object.keys(page.cache).length >= 20) {
-                            page.cache = {};
-                        }
-                        page.cache[key] = { time: Date.now(), items: page.results };
-                    }
-                });
-                page.activeRequests.push(source);
+            for (const provider of missing) {
+                var source = page.request(provider, queryText, (code, output) =>
+                    page.acceptResponse(revision, key, provider, code, output));
+                page.activeRequests[provider] = source;
             }
+        }
+    }
+
+    Timer {
+        id: deadline
+        interval: 15000
+        onTriggered: {
+            page.errors += page.pending;
+            page.cancelSearch();
         }
     }
 
@@ -142,11 +197,12 @@ FocusScope {
             spacing: 16
             GtvSearchField {
                 id: query
+                objectName: "universalSearchField"
                 keyboardParent: page.keyboardParent
                 Layout.leftMargin: page.sideMargin
                 Layout.rightMargin: page.sideMargin
                 Layout.fillWidth: true
-                placeholderText: i18n("Search movies, series, YouTube, apps and games")
+                placeholderText: i18n("Search movies, series, YouTube, apps and Steam games")
                 maximumLength: 150
                 onNavigateDown: page.move(query, 1)
             }
@@ -176,12 +232,15 @@ FocusScope {
                     { label: i18n("Movies"), kind: "movie" },
                     { label: i18n("Series"), kind: "series" },
                     { label: i18n("YouTube"), kind: "youtube" },
-                    { label: i18n("Applications"), kind: "apps" },
-                    { label: i18n("Games"), kind: "games" }
+                    { label: i18n("Installed applications"), kind: "apps" },
+                    { label: i18n("Store applications"), kind: "store" },
+                    { label: i18n("My games"), kind: "games" },
+                    { label: i18n("Steam catalog"), kind: "steam" }
                 ]
                 delegate: GtvRow {
                     id: row
                     required property var modelData
+                    objectName: "searchRow-" + modelData.kind
                     title: modelData.label
                     sideMargin: page.sideMargin
                     cardWidth: page.posterWidth
@@ -189,8 +248,10 @@ FocusScope {
                     model: {
                         switch (modelData.kind) {
                         case "history": return page.term ? [] : page.history;
-                        case "apps": return page.matches(page.apps);
-                        case "games": return page.matches(page.games);
+                        case "apps": return page.appResults.installed;
+                        case "store": return page.appResults.available;
+                        case "games": return page.gameResults.local;
+                        case "steam": return page.gameResults.steam;
                         default: return page.results[modelData.kind] || [];
                         }
                     }
@@ -198,6 +259,8 @@ FocusScope {
                         switch (modelData.kind) {
                         case "history": return historyCard;
                         case "apps":
+                        case "store":
+                        case "steam":
                         case "games": return page.appDelegate;
                         case "youtube": return page.videoDelegate;
                         default: return page.titleDelegate;

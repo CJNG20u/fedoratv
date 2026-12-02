@@ -109,7 +109,7 @@ def snapshot(check_updates=True):
     metadata = {}
     for scope in data["flathub"]:
         metadata.update({key: value for key, value in appstream_entries(scope, ids - metadata.keys()).items()})
-    if not metadata and "user" in data["flathub"]:
+    if check_updates and not metadata and "user" in data["flathub"]:
         try:
             command("update", "--user", "--appstream", "flathub", timeout=18)
             metadata = appstream_entries("user", ids)

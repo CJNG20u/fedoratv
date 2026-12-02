@@ -13,7 +13,6 @@ Loader {
     property string feedStatus
     property bool retryDiscovery: false
     signal retryRequested()
-    readonly property bool keyboardOpen: steamPage?.keyboardOpen ?? false
     readonly property GtvSteamPage steamPage: item as GtvSteamPage
 
     function focusFirst() {
