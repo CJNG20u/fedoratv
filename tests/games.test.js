@@ -54,7 +54,7 @@ test("Steam dashboard preserves old pins and hides empty rows and duplicate card
     const dashboard = games.dashboard(apps, [{ ...game, lastPlayed: 10, installed: true }],
         { owned: [game, game], recent: [game] }, { top_sellers: [game] }, settings);
     assert.deepEqual(Array.from(dashboard.rows, row => row.key),
-        ["streaming", "favorites", "recent", "installed", "other", "owned"]);
+        ["streaming", "favorites", "recent", "installed", "owned", "other"]);
     assert.deepEqual(Array.from(dashboard.rows.find(row => row.key === "other").items, app => app.name),
         ["Utility", "Minecraft"]);
     assert.equal(dashboard.rows.find(row => row.key === "recent").items.length, 1);
@@ -62,4 +62,13 @@ test("Steam dashboard preserves old pins and hides empty rows and duplicate card
     assert.equal(dashboard.all.some(app => app.name === "Steam"), false);
     assert.equal(games.artwork(apps[3], "card"), "");
     assert.match(games.artwork(game, "card"), /\/620\/header\.jpg$/);
+});
+
+test("Other Games defaults to last after all public discovery rows", () => {
+    const apps = [{ id: "minecraft", name: "Minecraft", game: true }];
+    const feeds = Object.fromEntries(["popular", "top_sellers", "specials", "new_releases"]
+        .map((key, index) => [key, [{ appid: String(index + 1), name: key }]]));
+    const keys = settings => Array.from(games.dashboard(apps, [], {}, feeds, games.normalize(settings)).rows, row => row.key);
+    assert.deepEqual(keys({}), ["popular", "top_sellers", "specials", "new_releases", "other"]);
+    assert.deepEqual(keys({ rowOrder: ["other"] }), ["other", "popular", "top_sellers", "specials", "new_releases"]);
 });
