@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from html.parser import HTMLParser
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
@@ -288,6 +289,66 @@ def steam_art_url(url, appid):
     } and f"/apps/{appid}/" in parsed.path):
         return url
     return ""
+
+
+class CatalogResults(HTMLParser):
+    """Read individual game results from Steam's category-filtered search."""
+    def __init__(self):
+        super().__init__()
+        self.games = {}
+        self.game = None
+        self.title = None
+
+    def handle_starttag(self, tag, attributes):
+        attrs = dict(attributes)
+        classes = (attrs.get("class") or "").split()
+        if tag == "a":
+            self.game = None
+            self.title = None
+            appid = attrs.get("data-ds-appid")
+            if ("search_result_row" in classes and valid_app(appid)
+                    and (attrs.get("href") or "").startswith(f"{STORE}/app/{appid}/")):
+                self.game = {"appid": appid, "free": False}
+        elif self.game is not None:
+            if tag == "span" and "title" in classes:
+                self.title = []
+            elif "discount_final_price" in classes and "free" in classes:
+                self.game["free"] = True
+            elif tag == "img":
+                card = steam_art_url(attrs.get("src"), self.game["appid"])
+                if card:
+                    self.game["card"] = card
+
+    def handle_data(self, data):
+        if self.title is not None:
+            self.title.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "span" and self.title is not None:
+            self.game["name"] = "".join(self.title).strip()
+            self.title = None
+        elif tag == "a" and self.game is not None:
+            if self.game.get("name") and len(self.games) < 30:
+                self.games.setdefault(self.game["appid"], self.game)
+            self.game = None
+            self.title = None
+
+
+def catalog_search(term):
+    # Steam Store category 998 limits search to games.
+    query = {"term": term, "category1": 998, "count": 30, "infinite": 1}
+    if country := region():
+        query["cc"] = country
+    payload = fetch(STORE + "/search/results/", query)
+    if (not isinstance(payload, dict) or not payload.get("success")
+            or not isinstance(payload.get("results_html"), str)):
+        raise ValueError("Invalid Steam catalog response")
+    parser = CatalogResults()
+    parser.feed(payload["results_html"])
+    parser.close()
+    if payload.get("total_count") and "search_result_row" not in payload["results_html"]:
+        raise ValueError("Missing Steam catalog results")
+    return list(parser.games.values())
 
 
 def store_rows():

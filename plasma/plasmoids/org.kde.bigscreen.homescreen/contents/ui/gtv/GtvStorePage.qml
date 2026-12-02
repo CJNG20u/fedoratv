@@ -21,12 +21,14 @@ FocusScope {
     signal appsChanged(var job)
     signal openApp(var app)
     signal addApp(var app, bool games)
-    readonly property bool dialogOpen: details.opened || confirm.opened || search.keyboardOpen
+    readonly property bool dialogOpen: details.opened || confirm.opened
     readonly property real u: Math.max(0.6, Screen.height / 1080)
     property var snapshot: ({})
     readonly property var storeData: Store.records(snapshot, desktopApps)
     readonly property var availableUpdates: storeData.installed.filter(app => app.update)
     property string pendingCatalogId: ""
+    property Item pendingSearchTarget
+    property var pendingSearchRestore
     property bool reading: false
     property bool refreshPending: false
     property bool polling: false
@@ -45,11 +47,13 @@ FocusScope {
     property int detailRequest: 0
     property Item returnTarget: null
     property int returnRow: -1
+    property var returnToSearch
     property bool confirmFlathub: false
 
     function focusFirst() {
-        search.forceActiveFocus();
-        if (!snapshot.catalog) {
+        refreshButton.forceActiveFocus();
+        catalogView.contentY = 0;
+        if (!snapshot.catalog || lightweightSnapshot) {
             refresh();
         }
         return true;
@@ -63,28 +67,54 @@ FocusScope {
         }
     }
 
+    function openCatalogAppFromSearch(id, target, restore) {
+        pendingCatalogId = id;
+        pendingSearchTarget = target;
+        pendingSearchRestore = restore;
+        if (snapshot.catalog) {
+            openPendingCatalogApp();
+        } else {
+            prepareSearch();
+        }
+    }
+
     function openPendingCatalogApp() {
-        if (!pendingCatalogId || !visible) {
+        if (!pendingCatalogId) {
             return;
         }
         const app = storeData.featured.find(item => item.uid === "catalog/" + pendingCatalogId);
         pendingCatalogId = "";
-        if (app) {
-            showDetails(app, search, -1);
+        if (pendingSearchRestore) {
+            if (app && pendingSearchTarget?.visible) {
+                showDetails(app, pendingSearchTarget, -1, pendingSearchRestore);
+            }
+            pendingSearchTarget = null;
+            pendingSearchRestore = null;
+        } else if (app && visible) {
+            showDetails(app, refreshButton, -1);
         }
     }
 
-    function refresh() {
+    property bool lightweightSnapshot: false
+
+    function prepareSearch() {
+        if (!snapshot.catalog && !reading) {
+            refresh(true);
+        }
+    }
+
+    function refresh(lightweight) {
         if (reading) {
-            refreshPending = true;
+            refreshPending = !lightweight || refreshPending;
             return;
         }
         reading = true;
-        requested(["snapshot"], result => {
+        requested(lightweight ? ["snapshot", "local"] : ["snapshot"], result => {
             reading = false;
             notice = result.error || (result.warnings || []).join(" ");
             if (result.catalog) {
                 var focused = details.opened ? page.Window.window?.activeFocusItem : null;
+                lightweightSnapshot = !!lightweight;
                 snapshot = result;
                 openPendingCatalogApp();
                 if (focused && !focused.visible) {
@@ -99,7 +129,7 @@ FocusScope {
     }
 
     function moveFocus(from, direction) {
-        const sections = [search].concat(Array.from({ length: rows.count }, (_, index) => rows.itemAt(index)));
+        const sections = Array.from({ length: rows.count }, (_, index) => rows.itemAt(index));
         let index = sections.indexOf(from) + direction;
         while (index >= 0 && index < sections.length) {
             const item = sections[index];
@@ -125,7 +155,8 @@ FocusScope {
         }
     }
 
-    function showDetails(app, target, rowIndex) {
+    function showDetails(app, target, rowIndex, restoreSearch) {
+        returnToSearch = restoreSearch;
         selectedId = app.uid;
         selectedFallback = app;
         returnTarget = target;
@@ -144,6 +175,10 @@ FocusScope {
     }
 
     function restoreCardFocus() {
+        if (returnToSearch) {
+            returnToSearch(selectedId, returnTarget);
+            return;
+        }
         if (!page.visible) {
             return;
         }
@@ -151,7 +186,7 @@ FocusScope {
             returnTarget.forceActiveFocus();
             return;
         }
-        const row = rows.itemAt(returnRow);
+        const row = rows.itemAt(returnRow) as GtvRow;
         const index = row?.model.findIndex(item => item.uid === selectedId) ?? -1;
         if (row?.visible && index >= 0) {
             row.currentIndex = index;
@@ -197,7 +232,7 @@ FocusScope {
             }
             if (Store.terminal(job)) {
                 appsChanged(job);
-                refresh();
+                refresh(!page.visible);
                 if (wasCancelling && job.status === "completed") {
                     if (details.opened) {
                         closeButton.forceActiveFocus();
@@ -255,6 +290,11 @@ FocusScope {
         return app.source || "";
     }
 
+    function appIcon(app) {
+        return app.desktop?.icon || app.icon || (app.kind === "web" ? "internet-web-browser"
+            : app.group === "gaming" ? "input-gamepad" : "applications-multimedia");
+    }
+
     Timer {
         interval: 850
         running: page.busy
@@ -273,7 +313,7 @@ FocusScope {
             text: i18n("Refresh")
             KeyNavigation.right: setupButton
             Keys.onUpPressed: page.navigateUp()
-            Keys.onDownPressed: search.forceActiveFocus()
+            Keys.onDownPressed: page.moveFocus(null, 1)
             onActivated: page.refresh()
         }
         GtvTab {
@@ -283,7 +323,7 @@ FocusScope {
             KeyNavigation.left: refreshButton
             KeyNavigation.right: updateAll
             Keys.onUpPressed: page.navigateUp()
-            Keys.onDownPressed: search.forceActiveFocus()
+            Keys.onDownPressed: page.moveFocus(null, 1)
             onActivated: page.submit("setup")
         }
         GtvTab {
@@ -293,7 +333,7 @@ FocusScope {
             KeyNavigation.left: setupButton
             KeyNavigation.right: cancelButton
             Keys.onUpPressed: page.navigateUp()
-            Keys.onDownPressed: search.forceActiveFocus()
+            Keys.onDownPressed: page.moveFocus(null, 1)
             onActivated: page.submit("update-all")
         }
         GtvTab {
@@ -303,7 +343,7 @@ FocusScope {
             KeyNavigation.left: updateAll
             KeyNavigation.right: retryButton
             Keys.onUpPressed: page.navigateUp()
-            Keys.onDownPressed: search.forceActiveFocus()
+            Keys.onDownPressed: page.moveFocus(null, 1)
             onActivated: page.cancel()
         }
         GtvTab {
@@ -312,7 +352,7 @@ FocusScope {
             visible: ["failed", "cancelled"].includes(page.job.status)
             KeyNavigation.left: cancelButton
             Keys.onUpPressed: page.navigateUp()
-            Keys.onDownPressed: search.forceActiveFocus()
+            Keys.onDownPressed: page.moveFocus(null, 1)
             onActivated: page.retry()
         }
     }
@@ -359,26 +399,9 @@ FocusScope {
             width: catalogView.width
             spacing: 20 * page.u
 
-            GtvSearchField {
-                id: search
-                x: page.sideMargin
-                width: Math.min(parent.width / 2, 510 * page.u)
-                placeholderText: i18n("Search the Store")
-                onNavigateUp: refreshButton.forceActiveFocus()
-                onNavigateDown: page.moveFocus(search, 1)
-                onActiveFocusChanged: if (activeFocus) catalogView.contentY = 0
-            }
-
-            QQC2.Label {
-                x: page.sideMargin
-                visible: search.text.trim() !== "" && Store.search(page.storeData, search.text).length === 0
-                text: i18n("No matching apps")
-                color: "#bdc1c6"
-            }
-
             Repeater {
                 id: rows
-                model: search.text.trim() ? [{ title: i18n("Search results"), items: Store.search(page.storeData, search.text) }] : [
+                model: [
                     { title: i18n("Featured apps"), items: page.storeData.featured.filter(app => app.featured) },
                     { title: i18n("Movies and TV"), items: page.storeData.featured.filter(app => app.group === "movies") },
                     { title: i18n("YouTube"), items: page.storeData.featured.filter(app => app.group === "youtube") },
@@ -410,8 +433,7 @@ FocusScope {
                         text: modelData.name
                         subtitle: modelData.summary || ""
                         statusLine: page.badge(modelData) + " · " + page.normalSource(modelData)
-                        iconSource: modelData.desktop?.icon || (modelData.kind === "web" ? "internet-web-browser"
-                            : modelData.group === "gaming" ? "input-gamepad" : "applications-multimedia")
+                        iconSource: page.appIcon(modelData)
                         artworkSource: modelData.artwork || ""
                         onPointerSelected: storeRow.currentIndex = index
                         onActivated: page.showDetails(modelData, tile, storeRow.index)
@@ -442,8 +464,10 @@ FocusScope {
             }
         }
         onClosed: {
+            ++page.detailRequest;
             page.restoreCardFocus();
             page.returnTarget = null;
+            page.returnToSearch = null;
         }
 
         contentItem: Column {
@@ -517,7 +541,7 @@ FocusScope {
                 id: detailActions
                 columns: 3
 
-                function move(direction) {
+                function moveAction(direction) {
                     const actions = [primary, updateButton, uninstallButton, pinButton,
                         gameButton, detailCancel, closeButton].filter(action => action.visible && action.enabled);
                     const index = actions.findIndex(action => action.activeFocus);
@@ -532,10 +556,10 @@ FocusScope {
                     }
                 }
 
-                Keys.onLeftPressed: move(-1)
-                Keys.onRightPressed: move(1)
-                Keys.onUpPressed: move(-columns)
-                Keys.onDownPressed: move(columns)
+                Keys.onLeftPressed: moveAction(-1)
+                Keys.onRightPressed: moveAction(1)
+                Keys.onUpPressed: moveAction(-columns)
+                Keys.onDownPressed: moveAction(columns)
                 rowSpacing: 10 * page.u
                 columnSpacing: 14 * page.u
                 GtvTab {

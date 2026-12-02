@@ -65,6 +65,29 @@ Item {
         onAppsChanged: scene.refreshes++
     }
 
+    Gtv.GtvSearchPage {
+        id: search
+        visible: false
+        anchors.fill: parent
+        keyboardParent: scene
+        sideMargin: 40
+        posterWidth: 180
+        posterHeight: 100
+        storeData: store.storeData
+        request: () => ""
+        cancel: () => {}
+        ensureVisible: () => {}
+        appDelegate: Gtv.GtvCard {
+            id: tile
+            required property var modelData
+            required property int index
+            cardWidth: search.posterWidth
+            cardHeight: search.posterHeight
+            text: modelData.name
+            onActivated: store.showDetails(modelData, tile, -1, search.restoreStoreFocus)
+        }
+    }
+
     TestCase {
         name: "Store"
         when: windowShown
@@ -77,6 +100,8 @@ Item {
             scene.refreshes = 0;
             scene.detailsRequests = 0;
             failOnWarning(/QML Popup|ReferenceError|TypeError/);
+            search.visible = false;
+            store.visible = true;
             store.job = {};
             store.refresh();
             store.focusFirst();
@@ -85,6 +110,10 @@ Item {
         function focusCard() {
             keyClick(Qt.Key_Down);
             tryVerify(() => scene.Window.window.activeFocusItem?.text === "VacuumTube");
+            keyClick(Qt.Key_Up);
+            focusedAction("Refresh");
+            keyClick(Qt.Key_Down);
+            focusedAction("VacuumTube");
             return scene.Window.window.activeFocusItem;
         }
 
@@ -113,6 +142,36 @@ Item {
             scene.transaction = Object.assign({}, scene.transaction, { status, message });
             tryCompare(store, "busy", false, 2000);
             compare(store.job.message, message);
+        }
+
+        function test_universalSearchInstallAndRestoreFocus() {
+            store.visible = false;
+            search.visible = true;
+            search.focusFirst();
+            const query = findChild(search, "universalSearchField");
+            query.text = "vacuum";
+            keyClick(Qt.Key_Down);
+            keyClick(Qt.Key_Down);
+            focusedAction("VacuumTube");
+            keyClick(Qt.Key_Select);
+            verifyPopup("storeDetailsPopup", "Install");
+            keyClick(Qt.Key_Select);
+            compare(scene.requests[0], ["install", scene.appId, "", ""]);
+            scene.installed = [{ id: scene.appId, ref: scene.ref, scope: "user", origin: "flathub" }];
+            finish("completed", "Installed");
+            focusedAction("Open");
+            keyClick(Qt.Key_Escape);
+            const installedRow = findChild(search, "searchRow-apps");
+            tryVerify(() => installedRow.activeFocus);
+            verify(!findChild(search, "searchRow-store").visible);
+            keyClick(Qt.Key_Select);
+            verifyPopup("storeDetailsPopup", "Open");
+            keyClick(Qt.Key_Select);
+            tryVerify(() => !store.dialogOpen);
+            compare(scene.openedApp.ref, scene.ref);
+            query.clear();
+            search.visible = false;
+            store.visible = true;
         }
 
         function test_installUpdateOpenAndUninstall() {

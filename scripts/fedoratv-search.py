@@ -4,11 +4,13 @@
 import importlib
 import json
 import re
+import signal
 import sys
 from urllib.parse import quote, urlencode
 
 yt = importlib.import_module("fedoratv-youtube")
 feed = importlib.import_module("fedoratv-feed")
+steam = importlib.import_module("fedoratv-steam")
 
 
 def titles(kind, query):
@@ -47,10 +49,12 @@ def videos(query):
 
 
 if __name__ == "__main__":
+    signal.alarm(13)
     try:
         provider, query = sys.argv[1:]
-        if provider not in ("movie", "series", "youtube"):
+        if provider not in ("movie", "series", "youtube", "steam"):
             raise ValueError()
-        print(json.dumps(videos(query[:150]) if provider == "youtube" else titles(provider, query[:150])))
+        search = {"youtube": videos, "steam": steam.catalog_search}.get(provider)
+        print(json.dumps(search(query[:150]) if search else titles(provider, query[:150])))
     except Exception:
         sys.exit(1)

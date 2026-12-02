@@ -105,7 +105,6 @@ Item {
         function test_coldStartupAndMissingSteam() {
             compare(page.status, Loader.Null);
             compare(page.steamPage, null);
-            verify(!page.keyboardOpen);
             verify(!page.focusFirst());
             page.focusGame("not-loaded");
 
@@ -219,8 +218,10 @@ Item {
             verify(page.focusFirst());
             compare(hero.current.title, "Steam");
             keyClick(Qt.Key_Down);
-            keyClick(Qt.Key_Down);
             verify(row.activeFocus);
+            keyClick(Qt.Key_Up);
+            verify(findChild(page, "steamShortcut-install").activeFocus);
+            keyClick(Qt.Key_Down);
             keyClick(Qt.Key_Right);
             tryVerify(() => hero.current?.title === "Minecraft");
             keyClick(Qt.Key_Menu);

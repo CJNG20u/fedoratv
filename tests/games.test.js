@@ -8,7 +8,7 @@ const vm = require("node:vm");
 
 const ui = path.join(__dirname, "../plasma/plasmoids/org.kde.bigscreen.homescreen/contents/ui");
 const games = vm.runInNewContext(fs.readFileSync(path.join(ui, "gtv/games.js"), "utf8")
-    .replace(".pragma library", "") + "\n({ isGame, isSteam, library, search, edit, move, normalize, dashboard, artwork, isStreaming });");
+    .replace(".pragma library", "") + "\n({ isGame, isSteam, library, search, edit, move, normalize, dashboard, artwork, isStreaming, searchResults, steamAction });");
 
 test("desktop categories and known launcher IDs identify games", () => {
     assert.equal(games.isGame(["Game", "ArcadeGame"], "example.desktop"), true);
@@ -64,11 +64,39 @@ test("Steam dashboard preserves old pins and hides empty rows and duplicate card
     assert.match(games.artwork(game, "card"), /\/620\/header\.jpg$/);
 });
 
-test("Other Games defaults to last after all public discovery rows", () => {
-    const apps = [{ id: "minecraft", name: "Minecraft", game: true }];
+test("Steam keeps its default row order and honors custom ordering", () => {
+    const apps = [{ id: "minecraft", name: "Minecraft", game: true },
+        { id: "moonlight", name: "Moonlight", game: true }];
     const feeds = Object.fromEntries(["popular", "top_sellers", "specials", "new_releases"]
         .map((key, index) => [key, [{ appid: String(index + 1), name: key }]]));
-    const keys = settings => Array.from(games.dashboard(apps, [], {}, feeds, games.normalize(settings)).rows, row => row.key);
-    assert.deepEqual(keys({}), ["popular", "top_sellers", "specials", "new_releases", "other"]);
-    assert.deepEqual(keys({ rowOrder: ["other"] }), ["other", "popular", "top_sellers", "specials", "new_releases"]);
+    const local = [{ appid: "90", name: "Installed", installed: true, lastPlayed: 1 }];
+    const personal = { owned: [{ appid: "91", name: "Owned" }] };
+    const keys = (settings, installed = local) => Array.from(games.dashboard(
+        apps, installed, personal, feeds, games.normalize(settings)).rows, row => row.key);
+    const defaults = ["recent", "installed", "streaming", "owned", "popular", "top_sellers", "specials", "new_releases", "other"];
+    assert.deepEqual(keys({ favorites: ["steam_app_90"] }), ["favorites", ...defaults]);
+    assert.deepEqual(keys({ rowOrder: ["other"] }), ["other", ...defaults.slice(0, -1)]);
+    assert.deepEqual(keys({}, []), defaults.slice(2));
+});
+
+test("universal Steam search merges installed and owned games and routes catalog actions", () => {
+    const settings = games.normalize({ hidden: ["steam_app_7"] });
+    const installed = { appid: "1", name: "Space Game", card: "file:///art", installed: true, client: "flatpak" };
+    const owned = { appid: "2", name: "Space Adventure" };
+    const library = games.dashboard([], [installed], { recent: [owned], owned: [owned] }, {}, settings).all;
+    const catalog = [
+        { appid: "1", name: "Space Game", card: "https://store.example/art" },
+        owned, { appid: "3", name: "Space Race" }, { appid: "3", name: "Space Race" },
+        { appid: "4", name: "Free Space", free: true }, { appid: "7", name: "Hidden Space" }
+    ];
+    const results = games.searchResults(library, catalog, settings, "space");
+    assert.equal(results.local.map(game => game.appid).join(","), "1,2");
+    assert.equal(results.steam.map(game => game.appid).join(","), "3,4");
+    assert.equal(results.local[0].card, installed.card);
+    assert.equal(results.local[0].client, "flatpak");
+    assert.equal(results.local[1].owned, true);
+    assert.equal(results.local.map(game => games.steamAction(game, true)).join(","), "play,install");
+    assert.equal(results.steam.map(game => games.steamAction(game, true)).join(","), "store,install");
+    assert.equal(games.steamAction(results.steam[0], false), "setup");
+    assert.equal(games.searchResults(library, [], settings, "space").local.length, 2);
 });

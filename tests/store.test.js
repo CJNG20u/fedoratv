@@ -9,7 +9,7 @@ const vm = require("node:vm");
 const ui = path.join(__dirname, "../plasma/plasmoids/org.kde.bigscreen.homescreen/contents/ui");
 const load = (file, exports) => vm.runInNewContext(fs.readFileSync(path.join(ui, "gtv", file + ".js"), "utf8")
     .replace(".pragma library", "") + "\n({" + exports + "})");
-const store = load("store", "records, search, status, terminal");
+const store = load("store", "records, search, searchApplications, status, terminal");
 const catalog = load("catalog", "describe, preferredPlayer, players, videoDesktopAdapters, youtubeLink");
 const home = fs.readFileSync(path.join(ui, "HomeScreen.qml"), "utf8");
 const source = name => {
@@ -109,4 +109,20 @@ test("VacuumTube uses the upstream Flatpak deep-link syntax and falls back to th
     scope.openVideo({ key: "vacuumtube", id: appId }, { id: "dQw4w9WgXcQ" });
     assert.equal(calls[0], "flatpak run rocks.shy.VacuumTube -- --deeplink 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'");
     assert.equal(calls[1], "gio open 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'");
+});
+
+test("universal search keeps Store metadata and deduplicates installed desktop aliases", () => {
+    const player = { id: "example.Player", name: "Media Player", summary: "Watch videos", artwork: "https://example.com/art",
+        aliases: ["player"], kind: "flatpak" };
+    const editor = { id: "example.Editor", name: "Video Editor", kind: "flatpak" };
+    const local = [{ id: "player.desktop", name: "Media Player", icon: "media-player" }];
+    const data = store.records({ catalog: [player, editor] }, local);
+    const results = store.searchApplications(data, local, "video", []);
+    assert.equal(results.installed.length, 1);
+    assert.equal(results.installed[0].desktop.icon, "media-player");
+    assert.equal(results.installed[0].artwork, player.artwork);
+    assert.equal(results.available.length, 1);
+    assert.equal(results.available[0].uid, "catalog/" + editor.id);
+    assert.equal(results.available[0].installed, false);
+    assert.equal(store.searchApplications(data, local, "media player", []).installed.length, 1);
 });

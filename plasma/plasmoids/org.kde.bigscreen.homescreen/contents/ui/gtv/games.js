@@ -85,6 +85,7 @@ function rowKeys() {
 function dashboard(apps, local, personal, feeds, settings) {
     const other = library(apps.concat(settings.manual), settings).filter(app => !isSteam(app));
     const installed = new Map(local.map(item => [item.appid, item]));
+    const owned = new Set((personal.owned || []).map(item => item.appid));
     const all = new Map();
     const shortcuts = new Map(other.filter(app => /^steam_app_[0-9]+$/.test(app.id)).map(app => [app.id, app]));
     function add(app) {
@@ -96,7 +97,7 @@ function dashboard(apps, local, personal, feeds, settings) {
     }
     function steam(game) {
         const id = "steam_app_" + game.appid;
-        return all.get(id) || add(Object.assign({}, shortcuts.get(id), game, installed.get(game.appid), { id }));
+        return all.get(id) || add(Object.assign({}, shortcuts.get(id), game, installed.get(game.appid), { id, owned: owned.has(game.appid) }));
     }
     const localGames = local.map(steam);
     const rows = {
@@ -127,6 +128,43 @@ function dashboard(apps, local, personal, feeds, settings) {
     }
     const featured = Array.from(featuredById.values());
     return { rows: ordered, featured, all: Array.from(all.values()).filter(app => app.name && !settings.hidden.includes(app.id)) };
+}
+
+function searchResults(library, catalog, settings, query) {
+    if (!query) {
+        return { local: [], steam: [] };
+    }
+    const known = new Map(library.map(app => [app.id, app]));
+    const remote = new Map();
+    for (const app of catalog) {
+        const id = "steam_app_" + app.appid;
+        if (!settings.hidden.includes(id)) {
+            const existing = known.get(id);
+            remote.set(id, Object.assign({ icon: "input-gamepad" }, app, existing,
+                settings.custom[id], { id, dashboard: true, free: app.free }));
+        }
+    }
+    const local = search(library.filter(app => !app.appid || app.installed || app.owned || app.storageId), query);
+    const matched = new Map(local.map(app => [app.id, remote.get(app.id) || app]));
+    const steam = [];
+    for (const app of remote.values()) {
+        if (app.installed || app.owned || app.storageId) {
+            matched.set(app.id, app);
+        } else {
+            steam.push(app);
+        }
+    }
+    return { local: Array.from(matched.values()).slice(0, 30), steam: steam.slice(0, 30) };
+}
+
+function steamAction(app, hasSteam) {
+    if ((app.installed && app.client) || (app.storageId && hasSteam)) {
+        return "play";
+    }
+    if (!hasSteam) {
+        return "setup";
+    }
+    return app.owned || app.free ? "install" : "store";
 }
 
 function artwork(app, key) {
