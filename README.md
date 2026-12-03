@@ -12,6 +12,8 @@ fedoratv replaces the KDE Plasma Bigscreen homescreen on Fedora with a Google TV
 
 <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/bdc76525-e560-4b84-b6cc-fea92e2f0193" />
 
+<img width="1827" height="1055" alt="image" src="https://github.com/user-attachments/assets/8dbd546c-78c7-482e-af55-bf19d03a254a" />
+
 
 ## Why fedoratv?
 
