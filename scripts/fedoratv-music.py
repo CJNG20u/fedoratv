@@ -7,14 +7,18 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import os
 import re
 import secrets
 import subprocess
+import stat
 import sys
 import time
 import unicodedata
 from collections import OrderedDict, deque
+from contextlib import contextmanager
 from email.utils import parsedate_to_datetime
+from pathlib import Path
 from threading import Lock, Thread
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
@@ -441,6 +445,137 @@ def secret_operation(method, *args):
         return None
 
 
+class MusicConfig:
+    """Current connection metadata and owner-only fallback outside the installed code."""
+
+    keys = ("url", "username", "password")
+    filename = "music.json"
+
+    def __init__(self):
+        config = Path(os.environ.get("XDG_CONFIG_HOME", ""))
+        self.directory = (config if config.is_absolute() else Path.home() / ".config") / "fedoratv"
+
+    @contextmanager
+    def directory_fd(self, create=False):
+        if create:
+            self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            if os.fstat(fd).st_uid != os.geteuid():
+                raise PermissionError
+            os.fchmod(fd, 0o700)
+            yield fd
+        finally:
+            os.close(fd)
+
+    def read(self):
+        try:
+            with self.directory_fd() as directory:
+                fd = os.open(self.filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+                with os.fdopen(fd, "rb") as stream:
+                    info = os.fstat(stream.fileno())
+                    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1:
+                        raise PermissionError
+                    os.fchmod(stream.fileno(), 0o600)
+                    record = json.loads(stream.read(32768))
+            if not isinstance(record, dict) or record.get("storage") not in ("file", "keyring", "forgotten"):
+                raise ValueError
+            return record
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError):
+            raise MusicError("The saved Music server configuration could not be read securely.") from None
+
+    @contextmanager
+    def prepare(self, record):
+        try:
+            encoded = json.dumps(record, ensure_ascii=False).encode()
+            with self.directory_fd(create=True) as directory:
+                name = ".music-" + secrets.token_hex(12)
+                fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
+                try:
+                    with os.fdopen(fd, "wb") as stream:
+                        os.fchmod(stream.fileno(), 0o600)
+                        stream.write(encoded)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    yield lambda: os.replace(name, self.filename, src_dir_fd=directory, dst_dir_fd=directory)
+                finally:
+                    try:
+                        os.unlink(name, dir_fd=directory)
+                    except FileNotFoundError:
+                        pass
+        except (OSError, ValueError):
+            raise MusicError("The Music server configuration could not be saved securely.") from None
+
+    def write(self, record):
+        with self.prepare(record) as publish:
+            publish()
+
+    @classmethod
+    def credentials(cls, record):
+        if isinstance(record, dict) and all(isinstance(record.get(key), str) and record[key] for key in cls.keys):
+            return {key: record[key] for key in cls.keys}
+        return None
+
+    @staticmethod
+    def public(record):
+        return {key: record[key] for key in ("url", "username") if isinstance(record.get(key), str)}
+
+    def save(self, credentials):
+        self.read()
+        if self.save_in_keyring(credentials):
+            return "keyring"
+        self.write(dict(credentials, storage="file"))
+        return "file"
+
+    def save_in_keyring(self, credentials):
+        # Stage the metadata before updating the keyring. Keep the old keyring
+        # record format so older builds can still read the connection.
+        with self.prepare(dict(self.public(credentials), storage="keyring")) as publish:
+            if secret_operation("save", credentials):
+                publish()
+                return True
+        return False
+
+    def load(self):
+        record = self.read()
+        if record is None:
+            credentials = self.credentials(secret_operation("load"))
+            if credentials:
+                Client(**credentials)
+                # Copy the metadata of a legacy record without modifying its keyring item.
+                self.write(dict(self.public(credentials), storage="keyring"))
+                return credentials, self.public(credentials)
+            return None, {}
+        if record["storage"] == "forgotten":
+            if record.get("pending") and secret_operation("clear"):
+                self.write({"storage": "forgotten"})
+            return None, {}
+        public = self.public(record)
+        if record["storage"] == "file":
+            credentials = self.credentials(record)
+            if credentials:
+                try:
+                    self.save_in_keyring(credentials)
+                except MusicError:
+                    # The existing fallback is still usable.
+                    pass
+        else:
+            credentials = self.credentials(secret_operation("load"))
+            if credentials and self.public(credentials) != public:
+                credentials = None
+        return credentials, public
+
+    def forget(self):
+        # Persist the user's intent before attempting any keyring deletion.
+        self.write({"storage": "forgotten", "pending": True})
+        if secret_operation("clear"):
+            self.write({"storage": "forgotten"})
+            return True
+        return False
+
+
 class MediaControls:
     name = "org.mpris.MediaPlayer2"
     player = name + ".Player"
@@ -550,6 +685,8 @@ class Bridge(ThreadingHTTPServer):
         self.last_seen = time.monotonic()
         self.timeout = 5
         self.client = None
+        self.config = MusicConfig()
+        self.config_lock = Lock()
         self.lyrics = LRCLib()
         self.generation = secrets.token_hex(8)
         try:
@@ -597,32 +734,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise MusicError("Invalid music request.")
             request = json.loads(self.rfile.read(size))
             action = request["action"]
-            if action in ("test", "save"):
-                client = Client(request["url"], request["username"], request["password"])
-                client.api("ping", {})
-                if action == "save":
-                    self.server.client = client
-                    self.server.generation = secrets.token_hex(8)
-                payload = {"generation": self.server.generation, "mpris": bool(self.server.controls)}
-                if action == "save":
-                    credentials = {key: request[key] for key in ("url", "username", "password")}
-                    payload["persistent"] = bool(secret_operation("save", credentials))
-            elif action == "restore":
-                credentials = secret_operation("load")
-                payload = {}
-                if credentials:
-                    client = Client(**credentials)
-                    client.api("ping", {})
-                    self.server.client = client
-                    self.server.generation = secrets.token_hex(8)
-                    payload = {"generation": self.server.generation, "persistent": True,
-                               "mpris": bool(self.server.controls)}
-            elif action == "disconnect":
-                self.server.client = None
-                self.server.generation = secrets.token_hex(8)
-                if self.server.controls:
-                    self.server.controls.exchange({})
-                payload = {"cleared": secret_operation("clear") is not False}
+            if action in ("test", "save", "restore", "disconnect"):
+                with self.server.config_lock:
+                    payload = self.configure(action, request)
             elif action == "media":
                 payload = {"commands": self.server.controls.exchange(request["state"]) if self.server.controls else []}
             elif action == "heartbeat":
@@ -651,6 +765,47 @@ class Handler(BaseHTTPRequestHandler):
             self.json_response({"error": "Invalid music request."}, 400)
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
             pass
+
+    def configure(self, action, request):
+        config = self.server.config
+        if action == "disconnect":
+            cleared = config.forget()
+            self.server.client = None
+            self.server.generation = secrets.token_hex(8)
+            if self.server.controls:
+                self.server.controls.exchange({})
+            return {"cleared": cleared}
+        if action == "restore":
+            credentials, public = config.load()
+            if not credentials:
+                return {"settings": public, "error": "The saved Music password is unavailable. Unlock Secret Service "
+                        "or reenter the app password."} if public else {}
+        else:
+            credentials = {key: request[key] for key in config.keys}
+            if not all(isinstance(value, str) for value in credentials.values()):
+                raise MusicError("Invalid Music server configuration.")
+            credentials["url"] = credentials["url"].strip()
+            if not credentials["password"]:
+                saved, _ = config.load()
+                if saved and config.public(saved) == config.public(credentials):
+                    credentials = saved
+            public = config.public(credentials)
+        try:
+            client = Client(**credentials)
+            client.api("ping", {})
+        except MusicError as err:
+            if action == "restore":
+                return {"settings": public, "error": str(err)}
+            raise
+        if action == "test":
+            return {}
+        payload = {"settings": public, "persistent": True, "mpris": bool(self.server.controls)}
+        if action == "save":
+            payload["storage"] = config.save(credentials)
+        self.server.client = client
+        self.server.generation = secrets.token_hex(8)
+        payload["generation"] = self.server.generation
+        return payload
 
     def do_HEAD(self):
         self.serve_media(head_only=True)

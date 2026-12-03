@@ -4,9 +4,11 @@ from contextlib import ExitStack
 import importlib.util
 import io
 import json
+import os
 from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
 from unittest.mock import Mock, patch
@@ -180,6 +182,7 @@ class MusicTest(unittest.TestCase):
                 pass
 
         with (ThreadingHTTPServer(("127.0.0.1", 0), SubsonicHandler) as origin,
+              TemporaryDirectory() as config_home, patch.dict(os.environ, {"XDG_CONFIG_HOME": config_home}),
               patch.object(music, "MediaControls", side_effect=ImportError),
               patch.object(music, "secret_operation", return_value=True) as secret,
               music.Bridge() as bridge, ExitStack() as servers):
@@ -201,11 +204,16 @@ class MusicTest(unittest.TestCase):
 
             control("test", **credentials)
             self.assertIsNone(bridge.client)
-            self.assertTrue(control("save", **credentials)["persistent"])
+            saved = control("save", **credentials)
+            self.assertTrue(saved["persistent"])
+            self.assertEqual(saved["settings"], {"url": origin_url, "username": "joe"})
             secret.assert_called_once_with("save", credentials)
             bridge.client = None
+            bridge.config = music.MusicConfig()
             secret.return_value = credentials
-            generation = control("restore")["generation"]
+            restored = control("restore")
+            self.assertEqual(restored["settings"], saved["settings"])
+            generation = restored["generation"]
             library = {
                 "getAlbumList2": {"type": "newest"}, "getArtists": {}, "getArtist": {"id": "artist"},
                 "getAlbum": {"id": "album"}, "getStarred2": {}, "getMusicFolders": {}, "getPlaylists": {},

@@ -221,14 +221,18 @@ keyboard and use **Layout** to switch between lowercase, uppercase and symbols.
 Use the final HTTPS URL with a trusted TLS certificate for public servers.
 On a trusted LAN, Music accepts HTTP URLs with private IPv4 addresses such as
 `http://192.168.1.100:3000`, as well as loopback addresses and `localhost`.
-HTTP traffic is unencrypted. Use **Disconnect /
-Reset** to clear the session and remove saved credentials from an unlocked
-Secret Service collection.
+HTTP traffic is unencrypted. Use **Disconnect / Forget server** to remove the
+saved connection. If Secret Service is locked, Fedora TV stops restoring the
+connection immediately and finishes removing the keyring copy when it can
+access the collection again.
 
 Music needs Fedora's optional `qt6-qtmultimedia` package for playback and
-`python3-gobject` for MPRIS and Secret Service. If a compatible Secret Service
-collection is already unlocked, Save stores the connection there. Otherwise
-Save applies to the current session. Music never asks to unlock a wallet.
+`python3-gobject` for MPRIS and Secret Service. The connection is saved in
+`$XDG_CONFIG_HOME/fedoratv/music.json` (default `~/.config/fedoratv/music.json`).
+Fedora TV prefers an unlocked Secret Service collection for the app password.
+Otherwise the password is stored in the owner-only file along with the server
+URL and username. Music restores the connection when opened and migrates
+existing keyring settings automatically. Music never asks to unlock a wallet.
 
 The Library shows recent, new and frequently played albums, favorites, artists,
 songs and playlists from your server. Choose **See all** or a category to

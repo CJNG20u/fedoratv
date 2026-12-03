@@ -199,31 +199,35 @@ else
 fi
 
 # ---------------------------------------------------------------- weather preferences
+weather_config="$CONF/fedoratvrc"
 cur_city=""; cur_unit=""
 if have kreadconfig6; then
-    cur_city=$(kreadconfig6 --file fedoratvrc --group Weather --key city 2>/dev/null || true)
-    cur_unit=$(kreadconfig6 --file fedoratvrc --group Weather --key unit 2>/dev/null || true)
+    cur_city=$(kreadconfig6 --file "$weather_config" --group Weather --key city 2>/dev/null || true)
+    cur_unit=$(kreadconfig6 --file "$weather_config" --group Weather --key unit 2>/dev/null || true)
 fi
 def_city="${FEDORATV_CITY:-${cur_city:-New York}}"
 def_unit="${FEDORATV_UNIT:-${cur_unit:-F}}"
 if [ "$INTERACTIVE" = 1 ]; then
     printf '\n%sWeather for the top bar%s (change later from the weather chip)\n' "$B" "$N" >/dev/tty
 fi
-city=$(ask "City" "$def_city" | tr -d '\000-\037\177' | cut -c1-100)
-city="${city:-New York}"
-unit=$(ask "Temperature unit F or C" "$def_unit" | tr '[:lower:]' '[:upper:]' | cut -c1)
-[ "$unit" = C ] || unit=F
-
 mkdir -p "$CONF"
-if [ ! -e "$CONF/fedoratvrc" ]; then cp "$SRC/config/fedoratvrc" "$CONF/fedoratvrc"; fi
-kwriteconfig6 --file fedoratvrc --group Weather --key city -- "$city"
-kwriteconfig6 --file fedoratvrc --group Weather --key unit -- "$unit"
-if [ "$city" != "$cur_city" ]; then
-    # New city: coordinates are looked up again on the next start
-    kwriteconfig6 --file fedoratvrc --group Weather --key latitude --delete
-    kwriteconfig6 --file fedoratvrc --group Weather --key longitude --delete
+if [ ! -e "$weather_config" ] && [ ! -L "$weather_config" ]; then
+    cp "$SRC/config/fedoratvrc" "$weather_config"
 fi
-say "Weather: $city, °$unit"
+# An unattended install only changes Weather when an explicit override was given.
+# A blank interactive answer keeps the current value, even if it could not be read.
+city_input=$(ask "City (blank keeps $def_city)" "${FEDORATV_CITY:-}")
+unit_input=$(ask "Temperature unit F or C (blank keeps $def_unit)" "${FEDORATV_UNIT:-}")
+city=$(printf '%s' "$city_input" | tr -d '\000-\037\177' | cut -c1-100)
+unit=$(printf '%s' "$unit_input" | tr '[:lower:]' '[:upper:]' | cut -c1)
+if [ -n "$city" ] && [ "$city" != "$cur_city" ]; then
+    kwriteconfig6 --file "$weather_config" --group Weather --key city -- "$city"
+    kwriteconfig6 --file "$weather_config" --group Weather --key latitude --delete
+    kwriteconfig6 --file "$weather_config" --group Weather --key longitude --delete
+fi
+if [[ "$unit" = C || "$unit" = F ]] && [ "$unit" != "$cur_unit" ]; then
+    kwriteconfig6 --file "$weather_config" --group Weather --key unit -- "$unit"
+fi
 
 # ---------------------------------------------------------------- homescreen package
 STAGE="$FTV/stage"

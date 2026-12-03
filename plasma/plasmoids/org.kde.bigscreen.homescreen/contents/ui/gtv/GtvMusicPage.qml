@@ -66,11 +66,22 @@ FocusScope {
 
     function focusFirst() {
         (connected ? sections : settingsTab).forceActiveFocus();
-        if (!bridge && !configuring) {
+        ensureConnection();
+        return true;
+    }
+
+    onVisibleChanged: if (visible) ensureConnection()
+
+    function ensureConnection() {
+        if (connected || configuring) {
+            return;
+        }
+        if (bridge) {
+            restoreConnection();
+        } else {
             configuring = true;
             startBridge();
         }
-        return true;
     }
 
     function bridgeStarted(address) {
@@ -80,10 +91,25 @@ FocusScope {
             return;
         }
         bridge = address;
+        restoreConnection();
+    }
+
+    function restoreConnection() {
         configuring = true;
         send({ action: "restore" }, (error, result) => {
             configuring = false;
             notice = error;
+            if (result.settings) {
+                if (!settings.opened || !server.text) {
+                    server.text = result.settings.url || "";
+                }
+                if (!settings.opened || !username.text) {
+                    username.text = result.settings.username || "";
+                }
+            }
+            if (error) {
+                settings.message = error;
+            }
             if (result.generation) {
                 generation = result.generation;
                 mpris = result.mpris;
@@ -127,7 +153,8 @@ FocusScope {
         send(credentials, (error, result) => {
             configuring = false;
             settings.message = error || (action === "test" ? i18n("Connection successful.")
-                : result.persistent ? i18n("Saved in Secret Service.") : i18n("Connected for this session."));
+                : result.storage === "keyring" ? i18n("Connection saved with the password in Secret Service.")
+                    : i18n("Connection saved in your private Music settings."));
             if (!error && action === "save") {
                 resetPlayback();
                 generation = result.generation;
@@ -146,18 +173,18 @@ FocusScope {
             return;
         }
         configuring = true;
-        generation = "";
-        requestId++;
-        loading = false;
-        resetLibrary();
-        resetPlayback();
-        server.clear();
-        username.clear();
-        password.clear();
         send({ action: "disconnect" }, (error, result) => {
             configuring = false;
-            settings.message = error || (result.cleared ? i18n("Disconnected.")
-                : i18n("Disconnected. Unlock Secret Service to remove the saved connection."));
+            if (!error) {
+                generation = "";
+                resetLibrary();
+                resetPlayback();
+                server.clear();
+                username.clear();
+                password.clear();
+            }
+            settings.message = error || (result.cleared ? i18n("Server forgotten.")
+                : i18n("Server forgotten. Unlock Secret Service to remove any remaining keyring copy."));
             notice = settings.message;
         });
     }
@@ -1227,7 +1254,7 @@ FocusScope {
                 id: password
                 width: parent.width
                 extendedKeyboard: true
-                placeholderText: i18n("Password")
+                placeholderText: i18n("Subsonic app password")
                 echoMode: TextInput.Password
                 inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
                 onNavigateUp: username.forceActiveFocus()
@@ -1249,7 +1276,7 @@ FocusScope {
             }
             GtvTab {
                 id: disconnectTab
-                text: i18n("Disconnect / Reset")
+                text: i18n("Disconnect / Forget server")
                 KeyNavigation.up: saveTab
                 onActivated: page.disconnect()
             }
