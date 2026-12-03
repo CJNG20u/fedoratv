@@ -210,7 +210,7 @@ FocusScope {
             notice = error;
             if (!error) {
                 var data = Music.unpack(request, result);
-                const previousCount = items.length;
+                var previousCount = items.length;
                 appendingPage = !reset;
                 items = reset ? data.items : Music.appendPage(items, data.items);
                 appendingPage = false;
@@ -262,7 +262,7 @@ FocusScope {
             if (error) {
                 overviewError = error;
             } else {
-                const updated = Object.assign({}, shelves);
+                var updated = Object.assign({}, shelves);
                 updated[sectionKey] = Music.unpack(request, result);
                 shelves = updated;
             }

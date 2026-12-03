@@ -8,7 +8,6 @@ MediaPlayer {
     signal ended()
     signal unavailable(bool unsupportedFormat)
     property alias volume: output.volume
-    readonly property bool playing: playbackState === MediaPlayer.PlayingState
     readonly property bool paused: playbackState === MediaPlayer.PausedState
     audioOutput: AudioOutput { id: output }
     onMediaStatusChanged: if (mediaStatus === MediaPlayer.EndOfMedia) player.ended()
