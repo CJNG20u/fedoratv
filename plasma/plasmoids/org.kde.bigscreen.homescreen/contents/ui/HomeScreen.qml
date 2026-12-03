@@ -9,7 +9,7 @@
 // Layout (Home): full-bleed hero across the top 62% (behind the nav bar),
 // "Top picks for you" 16:9 posters overlapping the hero's faded bottom edge,
 // then "Your apps" as circular tiles.
-// Nav bar: avatar | (Search  Home  Live  Apps) | (+ Watchlist, Home control, Settings)  ...  weather  Plasma TV  clock
+// Nav bar: Search | (Home  Live  Steam  Music  Apps  Store) | (+ Watchlist, Home control, Settings)  ...  weather  Plasma TV  clock
 //
 // D-pad map:
 //   Nav bar:  Left/Right = move, Down = into the page, OK = activate
@@ -27,7 +27,6 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as QQC2
 import QtQuick.Window
-import QtCore
 
 import org.kde.plasma.plasmoid
 import org.kde.plasma.plasma5support as P5Support
@@ -2222,28 +2221,6 @@ FocusScope {
         Row {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 16 * root.u
-
-            // Profile badge
-            Rectangle {
-                anchors.verticalCenter: parent.verticalCenter
-                readonly property string userName: String(StandardPaths.writableLocation(StandardPaths.HomeLocation)).split("/").pop()
-                width: 52 * root.u
-                height: width
-                radius: width / 2
-                gradient: Gradient {
-                    GradientStop { position: 0.0; color: "#8ab4f8" }
-                    GradientStop { position: 1.0; color: "#5b5fc7" }
-                }
-                border.width: 1
-                border.color: Qt.rgba(1, 1, 1, 0.25)
-                QQC2.Label {
-                    anchors.centerIn: parent
-                    text: (parent.userName.charAt(0) || "?").toUpperCase()
-                    color: "white"
-                    font.pixelSize: 24 * root.u
-                    font.weight: Font.DemiBold
-                }
-            }
 
             GtvTab {
                 id: tabSearch

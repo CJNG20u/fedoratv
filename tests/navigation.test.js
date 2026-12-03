@@ -186,3 +186,21 @@ test("the primary pill follows the six-page navigation order", () => {
     const ids = Array.from(home.slice(start, end).matchAll(/id: (tab\w+)/g), match => match[1]);
     assert.deepEqual(ids, ["tabHome", "tabLive", "tabGames", "tabMusic", "tabApps", "tabStore"]);
 });
+
+test("Search starts the leading row and the top-bar focus chain is bidirectional", () => {
+    const topBar = home.slice(home.indexOf("id: topBar"), home.indexOf("// ---- Weather city picker"));
+    const leadingRow = topBar.slice(topBar.indexOf("        Row {"), topBar.indexOf("// Main navigation"));
+    const leadingChildren = Array.from(leadingRow.matchAll(/^            (\w+) \{/gm), match => match[1]);
+    assert.deepEqual(leadingChildren, ["GtvTab"]);
+    assert.match(leadingRow, /GtvTab \{\s+id: tabSearch\b/);
+
+    const order = ["tabSearch", "tabHome", "tabLive", "tabGames", "tabMusic", "tabApps", "tabStore",
+        "tabWatchlist", "tabHomeControl", "tabSettings", "weatherChip"];
+    const controls = Array.from(topBar.matchAll(/id: (tab\w+|weatherChip)\b/g));
+    assert.deepEqual(controls.map(match => match[1]), order);
+    for (const [index, control] of controls.entries()) {
+        const body = topBar.slice(control.index, controls[index + 1]?.index);
+        assert.equal(body.match(/KeyNavigation\.left: (\w+)/)?.[1], order[index - 1], order[index]);
+        assert.equal(body.match(/KeyNavigation\.right: (\w+)/)?.[1], order[index + 1], order[index]);
+    }
+});
