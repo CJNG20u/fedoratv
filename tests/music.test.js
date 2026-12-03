@@ -8,7 +8,7 @@ const vm = require("node:vm");
 
 const ui = path.join(__dirname, "../plasma/plasmoids/org.kde.bigscreen.homescreen/contents/ui");
 const music = vm.runInNewContext(fs.readFileSync(path.join(ui, "gtv/music.js"), "utf8")
-    .replace(".pragma library", "") + "\n({ request, unpack, songQueue, mediaUrl, shuffleQueue, nextIndex, pageSize });");
+    .replace(".pragma library", "") + "\n({ request, unpack, songQueue, mediaUrl, loadLyrics, lyricIndex, shuffleQueue, nextIndex, pageSize });");
 const data = value => JSON.parse(JSON.stringify(value));
 
 test("library pages request appropriate Subsonic endpoints and offsets", () => {
@@ -61,5 +61,43 @@ test("artwork and playback only expose an encoded ID and session-scoped bridge r
     assert.equal(music.mediaUrl(bridge, "generation", "stream", "id/&?"),
         bridge + "/generation/stream?id=id%2F%26%3F");
     assert.equal(music.mediaUrl(bridge, "generation", "art", "42"), bridge + "/generation/art?id=42&size=480");
+    assert.equal(music.mediaUrl(bridge, "generation", "art", "42", 1600), bridge + "/generation/art?id=42&size=1600");
     assert.equal(music.mediaUrl(bridge, "", "stream", "42"), "");
+});
+
+test("song-ID lyrics prefer a timed version and apply the millisecond offset when seeking", () => {
+    const calls = [];
+    const result = { lyricsList: { structuredLyrics: [
+        { synced: false, line: [{ value: "Static alternative" }] },
+        { synced: true, offset: -250, line: [{ start: 6000, value: "Second line" }, { start: 1000, value: "First line" }] }
+    ] } };
+    music.loadLyrics((request, done) => {
+        calls.push(data(request));
+        done("", result);
+    }, { id: "42", artist: "Artist", name: "Track" }, (error, lyrics) => {
+        assert.equal(error, "");
+        assert.equal(lyrics.synced, true);
+        assert.equal(lyrics.lines[0].text, "First line");
+        assert.equal(music.lyricIndex(lyrics, 1249), -1);
+        assert.equal(music.lyricIndex(lyrics, 1250), 0);
+        assert.equal(music.lyricIndex(lyrics, 6250), 1);
+        assert.equal(music.lyricIndex(lyrics, 1300), 0);
+    });
+    assert.deepEqual(calls, [{ action: "getLyricsBySongId", parameters: { id: "42" } }]);
+});
+
+test("lyrics fall back to static Subsonic lyrics and handle xLab’s empty responses", () => {
+    for (const text of ["Line one\r\nLine two", ""]) {
+        const calls = [];
+        music.loadLyrics((request, done) => {
+            calls.push(data(request));
+            done("", request.action === "getLyrics" ? { lyrics: { value: text } }
+                : { lyricsList: { structuredLyrics: [] } });
+        }, { id: "42", artist: "Artist", name: "Track" }, (error, lyrics) => {
+            assert.equal(error, "");
+            assert.deepEqual(data(lyrics), text ? { synced: false, lines: [{ text: "Line one" }, { text: "Line two" }] } : null);
+            assert.equal(music.lyricIndex(lyrics, 3000), -1);
+        });
+        assert.deepEqual(calls[1], { action: "getLyrics", parameters: { artist: "Artist", title: "Track" } });
+    }
 });

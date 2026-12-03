@@ -87,12 +87,66 @@ function songQueue(items, rowIndex) {
     return { songs, index };
 }
 
-function mediaUrl(bridge, generation, route, id) {
+function mediaUrl(bridge, generation, route, id, artSize = 480) {
     if (!bridge || !generation || id === undefined || id === null || id === "") {
         return "";
     }
-    const size = route === "art" ? "&size=480" : "";
+    const size = route === "art" ? "&size=" + artSize : "";
     return bridge + "/" + generation + "/" + route + "?id=" + encodeURIComponent(id) + size;
+}
+
+function structuredLyrics(payload) {
+    let staticLyrics = null;
+    for (const verse of list(payload?.lyricsList?.structuredLyrics)) {
+        const offset = Number(verse?.offset) || 0;
+        const lines = list(verse?.line).filter(line => typeof line?.value === "string").map(line => ({
+            text: line.value,
+            start: typeof line.start === "number" && Number.isFinite(line.start) ? line.start - offset : null
+        }));
+        if (!lines.some(line => line.text.trim())) {
+            continue;
+        }
+        if (lines.every(line => line.start !== null)) {
+            lines.sort((a, b) => a.start - b.start);
+            return { synced: true, lines };
+        }
+        staticLyrics = staticLyrics || { synced: false, lines };
+    }
+    return staticLyrics;
+}
+
+function loadLyrics(send, track, done) {
+    send({ action: "getLyricsBySongId", parameters: { id: track.id } }, (error, result) => {
+        const structured = structuredLyrics(result);
+        if (structured) {
+            done("", structured);
+            return;
+        }
+        send({ action: "getLyrics", parameters: { artist: track.artist || "", title: track.name } },
+            (fallbackError, fallback) => {
+                const text = fallback?.lyrics?.value;
+                const lyrics = typeof text === "string" && text.trim()
+                    ? { synced: false, lines: text.trim().split(/\r?\n/).map(line => ({ text: line })) } : null;
+                done(error && fallbackError ? fallbackError : "", lyrics);
+            });
+    });
+}
+
+function lyricIndex(lyrics, position) {
+    if (!lyrics?.synced) {
+        return -1;
+    }
+    let first = 0;
+    let end = lyrics.lines.length;
+    while (first < end) {
+        const middle = Math.floor((first + end) / 2);
+        if (lyrics.lines[middle].start <= position) {
+            first = middle + 1;
+        } else {
+            end = middle;
+        }
+    }
+    return first - 1;
 }
 
 function shuffleQueue(queue, index, random) {

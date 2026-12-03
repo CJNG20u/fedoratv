@@ -29,6 +29,8 @@ XLAB_RESULTS = {
     "getPlaylists": {"playlists": {"playlist": [XLAB_PLAYLIST]}},
     "getPlaylist": {"playlist": dict(XLAB_PLAYLIST, entry=[XLAB_TRACK])},
     "search3": {"searchResult3": {"artist": [], "album": [], "song": [XLAB_TRACK]}},
+    "getLyricsBySongId": {"lyricsList": {"structuredLyrics": []}},
+    "getLyrics": {"lyrics": {}},
 }
 
 
@@ -117,6 +119,7 @@ class MusicTest(unittest.TestCase):
                 "getAlbumList2": {"type": "newest"}, "getArtists": {}, "getArtist": {"id": "artist"},
                 "getAlbum": {"id": "album"}, "getStarred2": {}, "getMusicFolders": {}, "getPlaylists": {},
                 "getPlaylist": {"id": "pl-7"}, "search3": {"query": "song"},
+                "getLyricsBySongId": {"id": "42"}, "getLyrics": {"artist": "Artist", "title": "First Track"},
             }
             for action, parameters in library.items():
                 response = control(action, parameters=parameters)
@@ -151,6 +154,10 @@ class MusicTest(unittest.TestCase):
         self.assertEqual([path for path, _, _ in requests],
                          [f"/subsonic/rest/{method}.view" for method in methods])
         self.assertEqual(requests[-7][1]["query"], ['""'])
+        lyrics_queries = {Path(path).stem: query for path, query, _ in requests if "getLyrics" in path}
+        self.assertEqual(lyrics_queries["getLyricsBySongId"]["id"], ["42"])
+        self.assertEqual(lyrics_queries["getLyrics"]["artist"], ["Artist"])
+        self.assertEqual(lyrics_queries["getLyrics"]["title"], ["First Track"])
         self.assertEqual(requests[-2][2], "bytes=0-4")
         self.assertEqual(requests[-1][2], "bytes=0-0")
         for _, query, _ in requests:

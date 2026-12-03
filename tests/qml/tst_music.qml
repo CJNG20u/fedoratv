@@ -18,6 +18,14 @@ Item {
         contentTop: 35
     }
 
+    Gtv.GtvMusicNowPlaying {
+        id: lyricsPlayer
+        parent: scene
+        property var completeLyrics
+        onLyricsRequested: (song, done) => completeLyrics = done
+        onSeekRequested: value => position = value
+    }
+
     TestCase {
         name: "Music"
         when: windowShown
@@ -33,9 +41,85 @@ Item {
         }
 
         function cleanup() {
+            lyricsPlayer.close();
+            tryCompare(lyricsPlayer, "visible", false);
+            lyricsPlayer.canSeek = false;
+            lyricsPlayer.canPlay = false;
             music.resetPlayback();
+            tryCompare(findChild(music, "musicNowPlaying"), "visible", false);
             music.generation = "";
             music.items = [];
+        }
+
+        function test_lyricsNavigationKeepsCurrentTrackAndHandlesMissingArtwork() {
+            music.choose(music.items[0], 0);
+            const popup = findChild(music, "musicNowPlaying");
+            tryCompare(popup, "opened", true);
+            verify(findChild(popup, "musicArtworkFallback").visible);
+            const lyrics = findChild(popup, "musicLyricsButton");
+            const source = music.player?.source;
+            const serial = music.trackSerial;
+            lyrics.forceActiveFocus();
+            keyClick(Qt.Key_Select);
+            verify(findChild(popup, "musicLyricsPanel").visible);
+            verify(findChild(popup, "musicLyricsStatus").text.includes("No lyrics"));
+            keyClick(Qt.Key_Back);
+            verify(popup.opened);
+            verify(lyrics.activeFocus);
+            keyClick(Qt.Key_Escape);
+            tryCompare(popup, "opened", false);
+            compare(music.trackSerial, serial);
+            compare(music.track.id, "42");
+            compare(music.player?.source, source);
+        }
+
+        function test_lyricsLoadingHighlightAndTrackChange() {
+            lyricsPlayer.track = { id: "42", name: "First Track" };
+            lyricsPlayer.position = 0;
+            lyricsPlayer.open();
+            tryCompare(lyricsPlayer, "opened", true);
+            const button = findChild(lyricsPlayer, "musicLyricsButton");
+            mouseClick(button, button.width / 2, button.height / 2);
+            verify(findChild(lyricsPlayer, "musicLyricsStatus").text.includes("Loading lyrics"));
+            const stale = lyricsPlayer.completeLyrics;
+            lyricsPlayer.track = { id: "43", name: "Second Track" };
+            stale("", { synced: false, lines: [{ text: "Previous track" }] });
+            compare(lyricsPlayer.lyrics, null);
+            const lines = Array.from({ length: 30 }, (_, index) => ({ text: "Line " + index, start: 1000 * index }));
+            lyricsPlayer.completeLyrics("", { synced: true, lines });
+            tryCompare(lyricsPlayer, "activeLyric", 0);
+            const view = findChild(lyricsPlayer, "musicLyricsLines");
+            lyricsPlayer.position = 22000;
+            tryCompare(lyricsPlayer, "activeLyric", 22);
+            tryVerify(() => view.contentY > 0);
+            verify(view.itemAtIndex(22).current);
+            lyricsPlayer.position = 0;
+            tryVerify(() => view.atYBeginning);
+            keyClick(Qt.Key_Escape);
+            verify(lyricsPlayer.opened);
+            verify(button.activeFocus);
+        }
+
+        function test_transportDpadAndSeek() {
+            lyricsPlayer.track = { id: "42", name: "First Track" };
+            lyricsPlayer.canPlay = true;
+            lyricsPlayer.canSeek = true;
+            lyricsPlayer.duration = 60000;
+            lyricsPlayer.position = 10000;
+            lyricsPlayer.open();
+            tryCompare(lyricsPlayer, "opened", true);
+            const play = findChild(lyricsPlayer, "musicPlayPause");
+            const next = findChild(lyricsPlayer, "musicNext");
+            tryVerify(() => play.activeFocus);
+            keyClick(Qt.Key_Right);
+            verify(next.activeFocus);
+            keyClick(Qt.Key_Up);
+            const seek = findChild(lyricsPlayer, "musicSeek");
+            verify(seek.activeFocus);
+            keyClick(Qt.Key_Right);
+            compare(lyricsPlayer.position, 15000);
+            keyClick(Qt.Key_Down);
+            verify(play.activeFocus);
         }
 
         function test_keyboardSelectionAndBack() {

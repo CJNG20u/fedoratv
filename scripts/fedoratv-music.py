@@ -43,6 +43,7 @@ ENDPOINTS = {
     },
     "getAlbum": {"id"}, "getArtist": {"id"}, "getPlaylist": {"id"},
     "scrobble": {"id", "submission"}, "getCoverArt": {"id", "size"}, "stream": {"id"},
+    "getLyricsBySongId": {"id"}, "getLyrics": {"artist", "title"},
 }
 
 PRIVATE_IPV4_NETWORKS = tuple(map(ipaddress.IPv4Network, (

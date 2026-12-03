@@ -230,6 +230,8 @@ Browse recent, new and frequently played albums, favorites, albums, artists,
 songs or playlists, or search the server. Selecting a song queues the loaded
 songs in that view. Choose **Queue** to select another track or **Now playing**
 for fullscreen playback controls. Audio continues when you switch tabs.
+Open **Lyrics** in Now Playing to read lyrics supplied by your music server.
+Timed lyrics follow playback when available.
 Seeking depends on the server's byte-range support and installed codecs.
 The Songs view falls back to browsing album tracks when the server returns
 no tracks for an empty search. Songs and playlists reflect the access

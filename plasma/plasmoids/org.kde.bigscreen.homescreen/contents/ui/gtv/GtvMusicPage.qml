@@ -5,7 +5,6 @@ import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Window
 import org.kde.bigscreen as Bigscreen
-import org.kde.kirigami as Kirigami
 import "music.js" as Music
 
 FocusScope {
@@ -210,8 +209,8 @@ FocusScope {
         }
     }
 
-    function art(id) {
-        return Music.mediaUrl(bridge, generation, "art", id);
+    function art(id, size = 480) {
+        return Music.mediaUrl(bridge, generation, "art", id, size);
     }
 
     function showNowPlaying(returnTo) {
@@ -751,170 +750,41 @@ FocusScope {
         }
     }
 
-    QQC2.Popup {
+    GtvMusicNowPlaying {
         id: nowPlaying
-        objectName: "musicNowPlaying"
         parent: page.popupHost
-        anchors.centerIn: parent
-        width: parent.width
-        height: parent.height
-        modal: true
-        focus: true
-        background: Rectangle { color: "#0B0D12" }
-        Bigscreen.BackHandler.enabled: nowPlaying.opened
-        Bigscreen.BackHandler.onActivated: nowPlaying.close()
-        onOpened: (playButton.enabled ? playButton : backButton).forceActiveFocus()
+        track: page.track
+        artwork: page.art(page.track?.art, 1600)
+        backdropArtwork: page.art(page.track?.art, 192)
+        position: page.player?.position || 0
+        duration: page.trackDuration
+        playing: page.player?.playing || false
+        canPlay: !!page.player
+        canSeek: page.player?.seekable || false
+        volume: page.player?.volume ?? 1
+        shuffle: page.shuffle
+        repeatMode: page.repeatMode
+        statusMessage: page.playbackError || (page.startingTrack ? i18n("Starting playback…") : "")
+        failed: page.playbackError !== ""
+        onTogglePlayback: page.toggle()
+        onStepRequested: direction => page.step(direction, false)
+        onSeekRequested: value => page.seekTo(value)
+        onVolumeRequested: value => { if (page.player) page.player.volume = value; }
+        onShuffleRequested: page.setShuffle(!page.shuffle)
+        onRepeatRequested: page.repeatMode = page.repeatMode === "None" ? "Playlist"
+            : page.repeatMode === "Playlist" ? "Track" : "None"
+        onLyricsRequested: (song, done) => {
+            if (page.bridge) {
+                Music.loadLyrics((data, callback) => page.send(data, callback), song, done);
+            } else {
+                done("", null);
+            }
+        }
         onClosed: {
             if (page.visible && page.returnFromPlayer?.visible) {
                 page.returnFromPlayer.forceActiveFocus();
             } else if (page.visible) {
                 settingsTab.forceActiveFocus();
-            }
-        }
-
-        contentItem: Column {
-            spacing: 16 * page.u
-            Keys.onBackPressed: nowPlaying.close()
-            Keys.onEscapePressed: nowPlaying.close()
-            Item {
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: height
-                height: Math.min(360 * page.u, nowPlaying.height * 0.34)
-                Kirigami.Icon {
-                    anchors.fill: parent
-                    visible: cover.status !== Image.Ready
-                    source: "audio-x-generic"
-                }
-                Image {
-                    id: cover
-                    anchors.fill: parent
-                    fillMode: Image.PreserveAspectFit
-                    source: page.art(page.track?.art)
-                    asynchronous: true
-                }
-            }
-            QQC2.Label {
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: parent.width * 0.85
-                horizontalAlignment: Text.AlignHCenter
-                elide: Text.ElideRight
-                textFormat: Text.PlainText
-                text: page.track?.name || ""
-                font.pixelSize: 32 * page.u
-                color: "white"
-            }
-            QQC2.Label {
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: parent.width * 0.85
-                horizontalAlignment: Text.AlignHCenter
-                elide: Text.ElideRight
-                textFormat: Text.PlainText
-                text: [page.track?.artist, page.track?.album].filter(value => value).join(" · ")
-                font.pixelSize: 22 * page.u
-                color: "#bdc1c6"
-            }
-            QQC2.Label {
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: parent.width * 0.85
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
-                visible: text.length > 0
-                text: page.playbackError || (page.startingTrack ? i18n("Starting playback…") : "")
-                color: "#bdc1c6"
-            }
-            QQC2.Slider {
-                id: seek
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: parent.width * 0.65
-                to: Math.max(1, page.trackDuration)
-                stepSize: 5000
-                enabled: page.player?.seekable || false
-                Binding on value { when: !seek.pressed; value: page.player?.position || 0 }
-                onMoved: page.seekTo(value)
-                KeyNavigation.down: playButton
-            }
-            QQC2.Label {
-                anchors.horizontalCenter: parent.horizontalCenter
-                function time(ms) {
-                    const seconds = Math.floor((ms || 0) / 1000);
-                    return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
-                }
-                text: time(page.player?.position) + " / " + time(page.trackDuration)
-                color: "#bdc1c6"
-            }
-            Row {
-                anchors.horizontalCenter: parent.horizontalCenter
-                spacing: 12 * page.u
-                GtvTab {
-                    id: backButton
-                    objectName: "musicBack"
-                    text: i18n("Back")
-                    KeyNavigation.right: prev
-                    onActivated: nowPlaying.close()
-                }
-                GtvTab {
-                    id: prev
-                    objectName: "musicPrevious"
-                    iconName: "media-skip-backward"
-                    Accessible.name: i18n("Previous track")
-                    KeyNavigation.left: backButton
-                    KeyNavigation.right: playButton
-                    KeyNavigation.up: seek
-                    KeyNavigation.down: volume
-                    onActivated: page.step(-1, false)
-                }
-                GtvTab {
-                    id: playButton
-                    objectName: "musicPlayPause"
-                    text: page.player?.playing ? i18n("Pause") : page.playbackError && page.player ? i18n("Retry") : i18n("Play")
-                    enabled: page.player !== null
-                    KeyNavigation.left: prev
-                    KeyNavigation.right: next
-                    KeyNavigation.up: seek
-                    KeyNavigation.down: volume
-                    onActivated: page.toggle()
-                }
-                GtvTab {
-                    id: next
-                    objectName: "musicNext"
-                    iconName: "media-skip-forward"
-                    Accessible.name: i18n("Next track")
-                    KeyNavigation.left: playButton
-                    KeyNavigation.right: shuffleButton
-                    KeyNavigation.up: seek
-                    KeyNavigation.down: volume
-                    onActivated: page.step(1, false)
-                }
-                GtvTab {
-                    id: shuffleButton
-                    text: i18n("Shuffle")
-                    selected: page.shuffle
-                    KeyNavigation.left: next
-                    KeyNavigation.right: repeatButton
-                    KeyNavigation.up: seek
-                    KeyNavigation.down: volume
-                    onActivated: page.setShuffle(!page.shuffle)
-                }
-                GtvTab {
-                    id: repeatButton
-                    text: page.repeatMode === "Track" ? i18n("Repeat song")
-                        : page.repeatMode === "Playlist" ? i18n("Repeat queue") : i18n("Repeat off")
-                    KeyNavigation.left: shuffleButton
-                    KeyNavigation.up: seek
-                    KeyNavigation.down: volume
-                    onActivated: page.repeatMode = page.repeatMode === "None" ? "Playlist"
-                        : page.repeatMode === "Playlist" ? "Track" : "None"
-                }
-            }
-            QQC2.Slider {
-                id: volume
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: parent.width * 0.4
-                stepSize: 0.05
-                Accessible.name: i18n("Music volume")
-                Binding on value { when: !volume.pressed; value: page.player?.volume ?? 1 }
-                onMoved: if (page.player) page.player.volume = value
-                KeyNavigation.up: playButton
             }
         }
     }
