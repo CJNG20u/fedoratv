@@ -5,7 +5,7 @@
 const pageSize = 20;
 const albums = { recent: "recent", newest: "newest", frequent: "frequent", albums: "alphabeticalByName" };
 
-function request(section, offset, query, selection) {
+function request(section, offset, query, selection, byAlbum = false) {
     if (selection) {
         const actions = { album: "getAlbum", artist: "getArtist", playlist: "getPlaylist" };
         return { action: actions[selection.kind], parameters: { id: selection.id } };
@@ -17,13 +17,20 @@ function request(section, offset, query, selection) {
     if (section in simple) {
         return { action: simple[section] };
     }
-    const songs = section === "songs";
-    return { action: "search3", parameters: { query: songs ? "" : query, songCount: pageSize, songOffset: offset,
-        albumCount: songs ? 0 : pageSize, albumOffset: offset, artistCount: songs ? 0 : pageSize, artistOffset: offset } };
+    if (section === "songs") {
+        return { action: "browseSongs", parameters: { offset, byAlbum } };
+    }
+    return { action: "search3", parameters: { query, songCount: pageSize, songOffset: offset,
+        albumCount: pageSize, albumOffset: offset, artistCount: pageSize, artistOffset: offset } };
+}
+
+function list(value) {
+    return Array.isArray(value) ? value : value && typeof value === "object" ? [value] : [];
 }
 
 function collection(payload, key, kind) {
-    return (Array.isArray(payload?.[key]) ? payload[key] : []).filter(item => item.id).map(item => ({
+    return list(payload?.[key]).filter(item => item && (typeof item.id === "string" && item.id !== ""
+        || typeof item.id === "number")).map(item => ({
         id: String(item.id), kind, name: String(item.title || item.name || ""),
         artist: String(item.artist || ""), album: String(item.album || ""),
         art: String(item.coverArt || (kind === "artist" ? item.id : "")), duration: Number(item.duration) || 0
@@ -34,12 +41,17 @@ function unpack(request, result) {
     let items = [];
     let paginated = false;
     switch (request.action) {
+    case "browseSongs":
+        return { items: collection(result, "songs", "song"), paginated: Number.isInteger(result.nextOffset),
+            nextOffset: result.nextOffset, byAlbum: result.byAlbum === true };
     case "getAlbumList2":
         items = collection(result.albumList2, "album", "album");
         paginated = items.length === pageSize;
         break;
     case "getArtists":
-        items = (result.artists?.index || []).flatMap(index => collection(index, "artist", "artist"));
+        for (const index of list(result.artists?.index)) {
+            items = items.concat(collection(index, "artist", "artist"));
+        }
         break;
     case "getStarred2":
         items = collection(result.starred2, "song", "song").concat(
@@ -60,12 +72,27 @@ function unpack(request, result) {
     case "search3": {
         const lists = [collection(result.searchResult3, "song", "song"),
             collection(result.searchResult3, "album", "album"), collection(result.searchResult3, "artist", "artist")];
-        items = lists.flat();
+        items = lists[0].concat(lists[1], lists[2]);
         paginated = lists.some(list => list.length === pageSize);
         break;
     }
     }
     return { items, paginated };
+}
+
+function songQueue(items, rowIndex) {
+    const songs = items.filter(item => item.kind === "song");
+    const index = items[rowIndex]?.kind === "song"
+        ? items.slice(0, rowIndex).filter(item => item.kind === "song").length : -1;
+    return { songs, index };
+}
+
+function mediaUrl(bridge, generation, route, id) {
+    if (!bridge || !generation || id === undefined || id === null || id === "") {
+        return "";
+    }
+    const size = route === "art" ? "&size=480" : "";
+    return bridge + "/" + generation + "/" + route + "?id=" + encodeURIComponent(id) + size;
 }
 
 function shuffleQueue(queue, index, random) {

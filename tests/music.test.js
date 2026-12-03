@@ -8,7 +8,7 @@ const vm = require("node:vm");
 
 const ui = path.join(__dirname, "../plasma/plasmoids/org.kde.bigscreen.homescreen/contents/ui");
 const music = vm.runInNewContext(fs.readFileSync(path.join(ui, "gtv/music.js"), "utf8")
-    .replace(".pragma library", "") + "\n({ request, unpack, shuffleQueue, nextIndex, pageSize });");
+    .replace(".pragma library", "") + "\n({ request, unpack, songQueue, mediaUrl, shuffleQueue, nextIndex, pageSize });");
 const data = value => JSON.parse(JSON.stringify(value));
 
 test("library pages request appropriate Subsonic endpoints and offsets", () => {
@@ -36,4 +36,30 @@ test("queue state preserves current track on shuffle and respects repeat", () =>
     assert.equal(music.nextIndex(0, 3, -1, "Playlist", false), 2);
     assert.equal(music.nextIndex(1, 3, 1, "Track", true), 1);
     assert.equal(music.nextIndex(1, 3, 1, "Track", false), 2);
+});
+
+test("xLab song and playlist responses preserve opaque track IDs and duplicate positions", () => {
+    const track = { id: "42", title: "First Track", album: "Album", artist: "Artist",
+        coverArt: "42", duration: 227, type: "music", mediaType: "song" };
+    const songs = music.request("songs", 5, "", undefined, true);
+    assert.deepEqual(data(songs), { action: "browseSongs", parameters: { offset: 5, byAlbum: true } });
+    const page = music.unpack(songs, { songs: [track], nextOffset: 10, byAlbum: true });
+    assert.deepEqual(data(page), { items: [{ id: "42", kind: "song", name: "First Track", artist: "Artist",
+        album: "Album", art: "42", duration: 227 }], paginated: true, nextOffset: 10, byAlbum: true });
+    const playlist = music.request("playlists", 0, "", { kind: "playlist", id: "pl-7" });
+    assert.deepEqual(data(playlist), { action: "getPlaylist", parameters: { id: "pl-7" } });
+    const items = music.unpack(playlist, { playlist: { id: "pl-7", entry: [track, { ...track, id: 37 }, track] } }).items;
+    const selection = music.songQueue([{ kind: "album" }, ...items], 3);
+    assert.deepEqual(data(selection.songs.map(song => song.id)), ["42", "37", "42"]);
+    assert.equal(selection.index, 2);
+    assert.equal(music.unpack(playlist, { playlist: { entry: track } }).items[0].id, "42");
+    assert.equal(music.unpack(playlist, { playlist: { songCount: 0 } }).items.length, 0);
+});
+
+test("artwork and playback only expose an encoded ID and session-scoped bridge route", () => {
+    const bridge = "http://127.0.0.1:12345/session";
+    assert.equal(music.mediaUrl(bridge, "generation", "stream", "id/&?"),
+        bridge + "/generation/stream?id=id%2F%26%3F");
+    assert.equal(music.mediaUrl(bridge, "generation", "art", "42"), bridge + "/generation/art?id=42&size=480");
+    assert.equal(music.mediaUrl(bridge, "", "stream", "42"), "");
 });

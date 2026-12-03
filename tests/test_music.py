@@ -17,6 +17,20 @@ spec = importlib.util.spec_from_file_location("music", Path(__file__).parents[1]
 music = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(music)
 
+XLAB_TRACK = {"id": "42", "parent": "al-WyJBcnRpc3QiLCJBbGJ1bSJd", "isDir": False,
+              "title": "First Track", "album": "Album", "artist": "Artist", "track": 1,
+              "coverArt": "42", "contentType": "audio/mpeg", "suffix": "mp3", "duration": 227,
+              "isVideo": False, "type": "music", "mediaType": "song"}
+XLAB_PLAYLIST = {"id": "pl-7", "name": "Road Trip", "coverArt": "42", "songCount": 1, "duration": 227}
+XLAB_RESULTS = {
+    "getMusicFolders": {"musicFolders": {"musicFolder": [{"id": 1, "name": "Music"}]}},
+    "getArtists": {"artists": {"index": [{"name": "A", "artist": [{"id": "ar-QXJ0aXN0", "name": "Artist"}]}]}},
+    "getAlbumList2": {"albumList2": {"album": [{"id": XLAB_TRACK["parent"], "name": "Album", "songCount": 1}]}},
+    "getPlaylists": {"playlists": {"playlist": [XLAB_PLAYLIST]}},
+    "getPlaylist": {"playlist": dict(XLAB_PLAYLIST, entry=[XLAB_TRACK])},
+    "search3": {"searchResult3": {"artist": [], "album": [], "song": [XLAB_TRACK]}},
+}
+
 
 class MusicTest(unittest.TestCase):
     def test_auth_uses_subsonic_token_and_never_sends_the_password(self):
@@ -47,13 +61,20 @@ class MusicTest(unittest.TestCase):
         class SubsonicHandler(BaseHTTPRequestHandler):
             def do_GET(self):
                 url = urlsplit(self.path)
-                requests.append((url.path, parse_qs(url.query), self.headers.get("Range")))
-                if url.path.endswith("/getCoverArt.view"):
+                query = parse_qs(url.query, keep_blank_values=True)
+                requests.append((url.path, query, self.headers.get("Range")))
+                method = Path(url.path).stem
+                if method == "getCoverArt":
                     body, mime, status = b"cover", "image/png", 200
-                elif url.path.endswith("/stream.view"):
+                elif method == "stream" and query["id"] == ["42"]:
                     body, mime, status = b"audio", "audio/mpeg", 206
+                elif method == "stream":
+                    body, mime, status = b'{"error":"Audio file not found"}', "application/json", 404
                 else:
-                    body, mime, status = b'{"subsonic-response":{"status":"ok"}}', "application/json", 200
+                    envelope = {"status": "ok", "version": "1.16.1", "type": "xlab-player",
+                                "serverVersion": "1.0.0", "openSubsonic": True, **XLAB_RESULTS.get(method, {})}
+                    body = json.dumps({"subsonic-response": envelope}).encode()
+                    mime, status = "application/json", 200
                 self.send_response(status)
                 self.send_header("Content-Type", mime)
                 self.send_header("Content-Length", str(len(body)))
@@ -94,30 +115,68 @@ class MusicTest(unittest.TestCase):
             generation = control("restore")["generation"]
             library = {
                 "getAlbumList2": {"type": "newest"}, "getArtists": {}, "getArtist": {"id": "artist"},
-                "getAlbum": {"id": "album"}, "getStarred2": {}, "getPlaylists": {},
-                "getPlaylist": {"id": "playlist"}, "search3": {"query": "song"},
+                "getAlbum": {"id": "album"}, "getStarred2": {}, "getMusicFolders": {}, "getPlaylists": {},
+                "getPlaylist": {"id": "pl-7"}, "search3": {"query": "song"},
             }
             for action, parameters in library.items():
-                self.assertEqual(control(action, parameters=parameters)["status"], "ok")
+                response = control(action, parameters=parameters)
+                self.assertEqual(response["status"], "ok")
+                for key, value in XLAB_RESULTS.get(action, {}).items():
+                    self.assertEqual(response[key], value)
+            self.assertEqual(control("browseSongs", parameters={"offset": 0, "byAlbum": False}),
+                             {"songs": [XLAB_TRACK], "nextOffset": None, "byAlbum": False})
             control("scrobble", parameters={"id": "song", "submission": "true"})
             control("getAlbumList2", parameters=library["getAlbumList2"])
 
-            with urlopen(f"{bridge_url}/{generation}/art?id=album", timeout=5) as response:
+            with urlopen(f"{bridge_url}/{generation}/art?id=42", timeout=5) as response:
                 self.assertEqual(response.read(), b"cover")
-            stream = Request(f"{bridge_url}/{generation}/stream?id=song", headers={"Range": "bytes=0-4"})
+            stream_url = f"{bridge_url}/{generation}/stream?id=42"
+            head = Request(stream_url, headers={"Range": "bytes=0-4"}, method="HEAD")
+            with urlopen(head, timeout=5) as response:
+                self.assertEqual(response.status, 206)
+                self.assertEqual(response.headers["Content-Length"], "5")
+                self.assertEqual(response.read(), b"")
+            stream = Request(stream_url, headers={"Range": "bytes=0-4"})
             with urlopen(stream, timeout=5) as response:
                 self.assertEqual(response.status, 206)
                 self.assertEqual(response.headers["Content-Range"], "bytes 0-4/10")
                 self.assertEqual(response.read(), b"audio")
+            with self.assertRaises(HTTPError) as failure:
+                control("checkStream", parameters={"id": "43"})
+            with failure.exception as response:
+                self.assertEqual(json.load(response), {"error": "The server could not find or access the audio file."})
 
-        methods = ["ping"] * 3 + list(library) + ["scrobble", "getAlbumList2", "getCoverArt", "stream"]
+        methods = ["ping"] * 3 + list(library) + ["search3", "scrobble", "getAlbumList2", "getCoverArt",
+                                                    "stream", "stream", "stream"]
         self.assertEqual([path for path, _, _ in requests],
                          [f"/subsonic/rest/{method}.view" for method in methods])
-        self.assertEqual(requests[-1][2], "bytes=0-4")
+        self.assertEqual(requests[-7][1]["query"], ['""'])
+        self.assertEqual(requests[-2][2], "bytes=0-4")
+        self.assertEqual(requests[-1][2], "bytes=0-0")
         for _, query, _ in requests:
             self.assertEqual(query["u"], ["joe"])
             self.assertEqual(query["t"], [music.auth_params("joe", "sesame", query["s"][0])["t"]])
             self.assertNotIn("p", query)
+
+    def test_song_browse_pages_search_and_falls_back_to_album_tracks(self):
+        client = music.Client("http://192.168.1.100:3000", "joe", "sesame")
+        client.api = Mock(side_effect=[
+            {"searchResult3": {"song": [dict(XLAB_TRACK, id=str(i)) for i in range(20)]}},
+            {"searchResult3": {"song": [XLAB_TRACK]}},
+            {"searchResult3": {"song": []}},
+            {"albumList2": {"album": [{"id": XLAB_TRACK["parent"]}] * 5}},
+            *[{"album": {"song": XLAB_TRACK}} for _ in range(5)],
+            {"albumList2": {"album": []}},
+        ])
+        self.assertEqual(client.browse_songs(0, False)["nextOffset"], 20)
+        self.assertEqual(client.browse_songs(20, False),
+                         {"songs": [XLAB_TRACK], "nextOffset": None, "byAlbum": False})
+        self.assertEqual(client.browse_songs(0, False),
+                         {"songs": [XLAB_TRACK] * 5, "nextOffset": 5, "byAlbum": True})
+        self.assertEqual(client.browse_songs(5, True),
+                         {"songs": [], "nextOffset": None, "byAlbum": True})
+        self.assertEqual(client.api.call_args.args,
+                         ("getAlbumList2", {"type": "alphabeticalByName", "size": 5, "offset": 5}))
 
     def test_api_path_pagination_and_private_cache(self):
         client = music.Client("https://music.example.org/subsonic/", "joe", "sesame")

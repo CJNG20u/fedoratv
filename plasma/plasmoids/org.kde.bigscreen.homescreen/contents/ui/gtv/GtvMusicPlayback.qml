@@ -6,11 +6,11 @@ import QtMultimedia
 MediaPlayer {
     id: player
     signal ended()
-    signal unavailable()
+    signal unavailable(bool unsupportedFormat)
     property alias volume: output.volume
     readonly property bool playing: playbackState === MediaPlayer.PlayingState
     readonly property bool paused: playbackState === MediaPlayer.PausedState
     audioOutput: AudioOutput { id: output }
     onMediaStatusChanged: if (mediaStatus === MediaPlayer.EndOfMedia) player.ended()
-    onErrorOccurred: player.unavailable()
+    onErrorOccurred: error => player.unavailable(error === MediaPlayer.FormatError)
 }

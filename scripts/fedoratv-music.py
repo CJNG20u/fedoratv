@@ -21,7 +21,9 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 
 class MusicError(Exception):
-    pass
+    def __init__(self, message, code=None):
+        super().__init__(message)
+        self.code = code
 
 
 class NoRedirects(HTTPRedirectHandler):
@@ -36,7 +38,7 @@ def auth_params(user, password, salt):
 
 ENDPOINTS = {
     "ping": set(), "getAlbumList2": {"type", "size", "offset"}, "getArtists": set(),
-    "getStarred2": set(), "getPlaylists": set(), "search3": {
+    "getStarred2": set(), "getPlaylists": set(), "getMusicFolders": set(), "search3": {
         "query", "albumCount", "artistCount", "songCount", "albumOffset", "artistOffset", "songOffset"
     },
     "getAlbum": {"id"}, "getArtist": {"id"}, "getPlaylist": {"id"},
@@ -97,6 +99,8 @@ class Client:
             err.close()
             if err.code in (401, 403):
                 raise MusicError("The server refused authentication.") from None
+            if method == "stream" and err.code == 404:
+                raise MusicError("The server could not find or access the audio file.") from None
             raise MusicError(f"The music server returned HTTP {err.code}.") from None
         except (URLError, TimeoutError, OSError, ValueError):
             message = "Could not reach the music server. Check the connection."
@@ -118,8 +122,8 @@ class Client:
                     raise MusicError("Authentication failed or the server does not allow token access.")
                 if code == 70:
                     raise MusicError("This item is no longer available.")
-                raise MusicError("The music server could not complete the request.")
-        except (ValueError, KeyError, TypeError, OSError):
+                raise MusicError("The music server could not complete the request.", code)
+        except (ValueError, KeyError, TypeError, AttributeError, OSError):
             raise MusicError("The music server returned an incomplete response.") from None
         if method not in ("ping", "scrobble"):
             if len(self.cache) >= 32:
@@ -128,6 +132,62 @@ class Client:
         if method == "scrobble":
             self.cache.clear()
         return payload
+
+    def browse_songs(self, offset, by_album):
+        if not isinstance(offset, int) or offset < 0 or not isinstance(by_album, bool):
+            raise MusicError("Invalid song page.")
+        if not by_album:
+            size = 20
+            try:
+                payload = self.api("search3", {"query": '""', "songCount": size, "songOffset": offset,
+                                               "albumCount": 0, "artistCount": 0})
+                songs = entries(payload.get("searchResult3"), "song")
+            except MusicError as err:
+                if offset or err.code not in (0, 10):
+                    raise
+                songs = []
+            if songs or offset:
+                return {"songs": songs, "nextOffset": offset + size if len(songs) >= size else None,
+                        "byAlbum": False}
+
+        # Some servers only return tracks for a nonempty search. Page through
+        # album details in small batches so the first screen can load promptly.
+        size = 5
+        payload = self.api("getAlbumList2", {"type": "alphabeticalByName", "size": size, "offset": offset})
+        albums = entries(payload.get("albumList2"), "album")
+        songs = []
+        for album in albums:
+            if album.get("id") not in (None, ""):
+                detail = self.api("getAlbum", {"id": album["id"]})
+                songs.extend(entries(detail.get("album"), "song"))
+        return {"songs": songs, "nextOffset": offset + size if len(albums) >= size else None,
+                "byAlbum": True}
+
+    def open_media(self, artwork, parameters, headers):
+        origin = self.open("getCoverArt" if artwork else "stream", parameters, headers)
+        mime = origin.headers.get_content_type()
+        if (artwork and not mime.startswith("image/")) or mime in (
+                "text/xml", "application/xml", "application/json", "text/html"):
+            with origin:
+                if not artwork and mime == "application/json":
+                    try:
+                        code = json.loads(origin.read(16384))["subsonic-response"]["error"]["code"]
+                    except (ValueError, TypeError, KeyError, OSError):
+                        code = None
+                    if code in (40, 41, 50):
+                        raise MusicError("The server refused authentication or streaming access.")
+                    if code == 70:
+                        raise MusicError("The server could not find or access the audio file.")
+            raise MusicError("The server did not return an audio stream." if not artwork
+                             else "The server did not return artwork.")
+        return origin
+
+
+def entries(payload, key):
+    values = payload.get(key) if isinstance(payload, dict) else None
+    if isinstance(values, dict):
+        return [values]
+    return [item for item in values if isinstance(item, dict)] if isinstance(values, list) else []
 
 
 class UnlockedSecrets:
@@ -397,9 +457,16 @@ class Handler(BaseHTTPRequestHandler):
                 client = self.server.client
                 if not client:
                     raise MusicError("Connect to a music server first.")
-                if action not in set(ENDPOINTS) - {"stream", "getCoverArt"}:
+                parameters = request.get("parameters", {})
+                if action == "browseSongs":
+                    payload = client.browse_songs(parameters["offset"], parameters["byAlbum"])
+                elif action == "checkStream":
+                    with client.open_media(False, parameters, {"Range": "bytes=0-0"}):
+                        payload = {}
+                elif action in ENDPOINTS and action not in {"stream", "getCoverArt"}:
+                    payload = client.api(action, parameters)
+                else:
                     raise MusicError("Unsupported music request.")
-                payload = client.api(action, request.get("parameters", {}))
             self.json_response(payload)
         except MusicError as err:
             self.json_response({"error": str(err)}, 400)
@@ -408,7 +475,13 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
             pass
 
+    def do_HEAD(self):
+        self.serve_media(head_only=True)
+
     def do_GET(self):
+        self.serve_media()
+
+    def serve_media(self, head_only=False):
         route, parameters = self.route()
         if route is None:
             return
@@ -426,16 +499,13 @@ class Handler(BaseHTTPRequestHandler):
         if not artwork and re.fullmatch(r"bytes=(?:\d+-\d*|-\d+)", byte_range):
             headers["Range"] = byte_range
         try:
-            origin = client.open("getCoverArt" if artwork else "stream", parameters, headers)
+            origin = client.open_media(artwork, parameters, headers)
         except MusicError:
             self.send_error(502)
             return
         try:
             with origin:
                 mime = origin.headers.get_content_type()
-                if (artwork and not mime.startswith("image/")) or mime in ("text/xml", "application/xml", "application/json", "text/html"):
-                    self.send_error(502)
-                    return
                 self.send_response(origin.status)
                 self.send_header("Content-Type", mime)
                 self.send_header("Cache-Control", "no-store")
@@ -443,6 +513,8 @@ class Handler(BaseHTTPRequestHandler):
                     if origin.headers.get(name):
                         self.send_header(name, origin.headers[name])
                 self.end_headers()
+                if head_only:
+                    return
                 while client is self.server.client:
                     chunk = origin.read(64 * 1024)
                     if not chunk:

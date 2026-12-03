@@ -30,6 +30,7 @@ FocusScope {
     property var selections: []
     property var items: []
     property int offset: 0
+    property bool songsByAlbum: false
     property bool more: false
     property var queue: []
     property var orderedQueue: []
@@ -42,8 +43,11 @@ FocusScope {
     property bool raisedSeek: false
     property bool exchanging: false
     property int trackSerial: 0
+    property bool startingTrack: false
+    property Item returnFromPlayer: null
     readonly property var track: queue[queueIndex] || null
     readonly property var player: playback.item
+    readonly property real trackDuration: player?.duration || (track?.duration || 0) * 1000
 
     function focusFirst() {
         settingsTab.forceActiveFocus();
@@ -144,6 +148,9 @@ FocusScope {
     }
 
     function resetPlayback() {
+        trackSerial++;
+        startingTrack = false;
+        nowPlaying.close();
         if (player) {
             player.stop();
             player.source = "";
@@ -159,8 +166,10 @@ FocusScope {
             return;
         }
         const id = ++requestId;
+        notice = "";
         if (reset) {
             offset = 0;
+            songsByAlbum = false;
             items = [];
             more = false;
         }
@@ -174,7 +183,7 @@ FocusScope {
             loading = false;
             return;
         }
-        const request = Music.request(section, offset, search.text.trim(), selection);
+        const request = Music.request(section, offset, search.text.trim(), selection, songsByAlbum);
         loading = true;
         send(request, (error, result) => {
             if (id !== requestId) {
@@ -186,7 +195,8 @@ FocusScope {
                 var data = Music.unpack(request, result);
                 items = items.concat(data.items);
                 more = data.paginated;
-                offset += Music.pageSize;
+                offset = data.nextOffset ?? offset + Music.pageSize;
+                songsByAlbum = data.byAlbum === true;
             }
         });
     }
@@ -201,7 +211,12 @@ FocusScope {
     }
 
     function art(id) {
-        return connected && id ? bridge + "/" + generation + "/art?size=480&id=" + encodeURIComponent(id) : "";
+        return Music.mediaUrl(bridge, generation, "art", id);
+    }
+
+    function showNowPlaying(returnTo) {
+        returnFromPlayer = returnTo;
+        nowPlaying.open();
     }
 
     function choose(item, rowIndex) {
@@ -213,31 +228,69 @@ FocusScope {
         }
         if (section === "queue") {
             playAt(rowIndex);
-            return;
+        } else {
+            const selected = Music.songQueue(items, rowIndex);
+            if (selected.index < 0) {
+                playbackError = i18n("The selected track is no longer in the list.");
+                return;
+            }
+            orderedQueue = selected.songs;
+            queue = shuffle ? Music.shuffleQueue(orderedQueue, selected.index, Math.random) : orderedQueue;
+            playAt(shuffle ? 0 : selected.index);
         }
-        orderedQueue = items.filter(candidate => candidate.kind === "song");
-        const index = orderedQueue.indexOf(item);
-        queue = shuffle ? Music.shuffleQueue(orderedQueue, index, Math.random) : orderedQueue;
-        playAt(shuffle ? 0 : index);
+        if (track) {
+            showNowPlaying(library);
+        }
     }
 
     function playAt(index) {
         if (index < 0 || !queue[index]) {
             return;
         }
-        if (!player) {
-            playbackError = i18n("Install the optional Qt Multimedia package to play music.");
-            return;
-        }
-        player.stop();
         queueIndex = index;
         trackSerial++;
         scrobbled = false;
         playbackError = "";
-        player.source = bridge + "/" + generation + "/stream?id=" + encodeURIComponent(track.id);
-        player.play();
+        startingTrack = true;
+        if (player) {
+            startTrack();
+        } else if (playback.status === Loader.Error) {
+            missingPlayer();
+        }
         if (section === "queue") {
             library.currentIndex = index;
+        }
+    }
+
+    function startTrack() {
+        player.stop();
+        const source = Music.mediaUrl(bridge, generation, "stream", track.id);
+        if (playbackError || player.source.toString() === source) {
+            player.source = "";
+        }
+        player.source = source;
+        player.play();
+    }
+
+    function missingPlayer() {
+        startingTrack = false;
+        playbackError = i18n("Qt Multimedia could not load. Install Fedora’s qt6-qtmultimedia package and restart Fedora TV.");
+    }
+
+    function playbackFailed(unsupportedFormat) {
+        if (!track) {
+            return;
+        }
+        startingTrack = false;
+        const serial = trackSerial;
+        playbackError = unsupportedFormat ? i18n("This audio format could not be played. Check the installed audio codecs.")
+            : i18n("Playback failed. Retry or skip to another track.");
+        if (bridge) {
+            send({ action: "checkStream", parameters: { id: track.id } }, (message) => {
+                if (serial === trackSerial && message && !player?.playing) {
+                    playbackError = message;
+                }
+            });
         }
     }
 
@@ -344,12 +397,26 @@ FocusScope {
         id: playback
         active: page.connected
         source: "GtvMusicPlayback.qml"
+        onLoaded: if (page.startingTrack && page.track) page.startTrack()
+        onStatusChanged: if (status === Loader.Error && page.track) page.missingPlayer()
     }
     Connections {
         target: page.player
         function onEnded() { page.step(1, true); }
-        function onUnavailable() { page.playbackError = i18n("Track unavailable. Retry or skip to the next track."); }
+        function onUnavailable(error) { page.playbackFailed(error); }
+        function onPlayingChanged() {
+            if (page.player.playing) {
+                page.startingTrack = false;
+                page.playbackError = "";
+            }
+        }
         function onPositionChanged() { page.reportPosition(); }
+    }
+
+    Timer {
+        interval: 20000
+        running: page.startingTrack
+        onTriggered: page.playbackFailed(false)
     }
 
     Timer {
@@ -417,16 +484,38 @@ FocusScope {
                 KeyNavigation.right: queueTab
                 Keys.onUpPressed: page.navigateUp()
                 Keys.onDownPressed: sections.forceActiveFocus()
-                onActivated: nowPlaying.open()
+                onActivated: page.showNowPlaying(nowTab)
             }
             GtvTab {
                 id: queueTab
                 text: i18n("Queue")
                 visible: nowTab.visible
                 KeyNavigation.left: nowTab
+                KeyNavigation.right: miniPlay
                 Keys.onUpPressed: page.navigateUp()
                 Keys.onDownPressed: sections.forceActiveFocus()
                 onActivated: page.switchSection("queue")
+            }
+            GtvTab {
+                id: miniPlay
+                visible: nowTab.visible
+                enabled: !!page.player && !page.startingTrack
+                iconName: page.player?.playing ? "media-playback-pause" : "media-playback-start"
+                Accessible.name: page.player?.playing ? i18n("Pause") : i18n("Play")
+                KeyNavigation.left: queueTab
+                Keys.onUpPressed: page.navigateUp()
+                Keys.onDownPressed: sections.forceActiveFocus()
+                onActivated: page.toggle()
+            }
+            QQC2.Label {
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.max(0, page.width - 2 * page.sideMargin - settingsTab.width - nowTab.width
+                    - queueTab.width - miniPlay.width - 52 * page.u)
+                visible: nowTab.visible && width > 100 * page.u
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                color: "#bdc1c6"
+                text: page.playbackError || (page.startingTrack ? i18n("Starting playback…") : page.track?.name || "")
             }
         }
 
@@ -521,7 +610,9 @@ FocusScope {
 
         GtvRow {
             id: library
+            objectName: "musicLibrary"
             width: page.width
+            height: implicitHeight
             title: page.section === "queue" ? i18n("Playback queue") : ""
             sideMargin: page.sideMargin
             cardWidth: 230 * page.u
@@ -555,7 +646,7 @@ FocusScope {
             id: retry
             x: page.sideMargin
             visible: page.connected && !page.loading && (page.more || page.notice !== "")
-            text: page.more ? i18n("Load more") : i18n("Retry")
+            text: page.notice ? i18n("Retry") : i18n("Load more")
             Keys.onUpPressed: {
                 if (library.visible) {
                     library.forceActiveFocus();
@@ -571,9 +662,11 @@ FocusScope {
             width: page.width - 2 * x
             wrapMode: Text.WordWrap
             color: "#bdc1c6"
-            text: page.playbackError || (page.loading ? i18n("Loading music…") : page.notice
+            text: page.loading ? i18n("Loading music…") : page.notice
                 || (!page.connected ? i18n("Connect an optional Subsonic or Navidrome server.")
-                    : !library.visible && page.section !== "search" ? i18n("No music found.") : ""))
+                    : !library.visible && !page.more ? (page.selections[page.selections.length - 1]?.kind === "playlist"
+                        ? i18n("This playlist has no available tracks.")
+                        : page.section !== "search" || search.text.trim() ? i18n("No music found.") : "") : "")
         }
     }
 
@@ -660,6 +753,7 @@ FocusScope {
 
     QQC2.Popup {
         id: nowPlaying
+        objectName: "musicNowPlaying"
         parent: page.popupHost
         anchors.centerIn: parent
         width: parent.width
@@ -669,15 +763,23 @@ FocusScope {
         background: Rectangle { color: "#0B0D12" }
         Bigscreen.BackHandler.enabled: nowPlaying.opened
         Bigscreen.BackHandler.onActivated: nowPlaying.close()
-        onOpened: playButton.forceActiveFocus()
-        onClosed: if (nowTab.visible && page.visible) nowTab.forceActiveFocus()
+        onOpened: (playButton.enabled ? playButton : backButton).forceActiveFocus()
+        onClosed: {
+            if (page.visible && page.returnFromPlayer?.visible) {
+                page.returnFromPlayer.forceActiveFocus();
+            } else if (page.visible) {
+                settingsTab.forceActiveFocus();
+            }
+        }
 
         contentItem: Column {
             spacing: 16 * page.u
+            Keys.onBackPressed: nowPlaying.close()
+            Keys.onEscapePressed: nowPlaying.close()
             Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: height
-                height: Math.min(360 * page.u, nowPlaying.height * 0.43)
+                height: Math.min(360 * page.u, nowPlaying.height * 0.34)
                 Kirigami.Icon {
                     anchors.fill: parent
                     visible: cover.status !== Image.Ready
@@ -693,21 +795,38 @@ FocusScope {
             }
             QQC2.Label {
                 anchors.horizontalCenter: parent.horizontalCenter
+                width: parent.width * 0.85
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
                 text: page.track?.name || ""
                 font.pixelSize: 32 * page.u
                 color: "white"
             }
             QQC2.Label {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: page.playbackError || [page.track?.artist, page.track?.album].filter(value => value).join(" · ")
+                width: parent.width * 0.85
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                text: [page.track?.artist, page.track?.album].filter(value => value).join(" · ")
                 font.pixelSize: 22 * page.u
+                color: "#bdc1c6"
+            }
+            QQC2.Label {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: parent.width * 0.85
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                visible: text.length > 0
+                text: page.playbackError || (page.startingTrack ? i18n("Starting playback…") : "")
                 color: "#bdc1c6"
             }
             QQC2.Slider {
                 id: seek
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: parent.width * 0.65
-                to: Math.max(1, page.player?.duration || 0)
+                to: Math.max(1, page.trackDuration)
                 stepSize: 5000
                 enabled: page.player?.seekable || false
                 Binding on value { when: !seek.pressed; value: page.player?.position || 0 }
@@ -720,15 +839,25 @@ FocusScope {
                     const seconds = Math.floor((ms || 0) / 1000);
                     return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
                 }
-                text: time(page.player?.position) + " / " + time(page.player?.duration)
+                text: time(page.player?.position) + " / " + time(page.trackDuration)
                 color: "#bdc1c6"
             }
             Row {
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: 12 * page.u
                 GtvTab {
+                    id: backButton
+                    objectName: "musicBack"
+                    text: i18n("Back")
+                    KeyNavigation.right: prev
+                    onActivated: nowPlaying.close()
+                }
+                GtvTab {
                     id: prev
+                    objectName: "musicPrevious"
                     iconName: "media-skip-backward"
+                    Accessible.name: i18n("Previous track")
+                    KeyNavigation.left: backButton
                     KeyNavigation.right: playButton
                     KeyNavigation.up: seek
                     KeyNavigation.down: volume
@@ -736,7 +865,9 @@ FocusScope {
                 }
                 GtvTab {
                     id: playButton
-                    text: page.player?.playing ? i18n("Pause") : i18n("Play")
+                    objectName: "musicPlayPause"
+                    text: page.player?.playing ? i18n("Pause") : page.playbackError && page.player ? i18n("Retry") : i18n("Play")
+                    enabled: page.player !== null
                     KeyNavigation.left: prev
                     KeyNavigation.right: next
                     KeyNavigation.up: seek
@@ -745,7 +876,9 @@ FocusScope {
                 }
                 GtvTab {
                     id: next
+                    objectName: "musicNext"
                     iconName: "media-skip-forward"
+                    Accessible.name: i18n("Next track")
                     KeyNavigation.left: playButton
                     KeyNavigation.right: shuffleButton
                     KeyNavigation.up: seek

@@ -231,7 +231,9 @@ songs or playlists, or search the server. Selecting a song queues the loaded
 songs in that view. Choose **Queue** to select another track or **Now playing**
 for fullscreen playback controls. Audio continues when you switch tabs.
 Seeking depends on the server's byte-range support and installed codecs.
-The Songs view uses the server's empty-query search support.
+The Songs view falls back to browsing album tracks when the server returns
+no tracks for an empty search. Songs and playlists reflect the access
+granted to the server account.
 
 ## Store
 
