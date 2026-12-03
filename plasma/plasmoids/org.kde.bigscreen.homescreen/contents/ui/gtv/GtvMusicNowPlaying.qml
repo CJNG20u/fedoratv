@@ -30,7 +30,7 @@ QQC2.Popup {
     signal volumeRequested(real value)
     signal shuffleRequested()
     signal repeatRequested()
-    signal lyricsRequested(var song, var done)
+    signal lyricsRequested(var song, var done, var isCurrent)
 
     readonly property real u: Math.max(0.35, Math.min(width / 1280, height / 720))
     readonly property string trackId: track?.id ?? ""
@@ -60,14 +60,15 @@ QQC2.Popup {
         lyrics = null;
         lyricsList.positionViewAtBeginning();
         lyricsStatus = i18n("Loading lyrics…");
+        const isCurrent = () => request === lyricsRequest && lyricsOpen;
         lyricsRequested(track, (error, result) => {
-            if (request !== lyricsRequest || !lyricsOpen) {
+            if (!isCurrent()) {
                 return;
             }
             lyrics = result;
-            lyricsStatus = result ? "" : error ? i18n("Couldn’t load lyrics from the music server.")
-                : i18n("No lyrics available for this track.");
-        });
+            lyricsStatus = result ? "" : error ? i18n("Couldn’t check for lyrics. Try again later.")
+                : i18n("Lyrics unavailable");
+        }, isCurrent);
     }
 
     function openLyrics() {

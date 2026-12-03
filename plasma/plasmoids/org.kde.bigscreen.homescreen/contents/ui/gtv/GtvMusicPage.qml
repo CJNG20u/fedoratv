@@ -773,9 +773,11 @@ FocusScope {
         onShuffleRequested: page.setShuffle(!page.shuffle)
         onRepeatRequested: page.repeatMode = page.repeatMode === "None" ? "Playlist"
             : page.repeatMode === "Playlist" ? "Track" : "None"
-        onLyricsRequested: (song, done) => {
+        onLyricsRequested: (song, done, isCurrent) => {
             if (page.bridge) {
-                Music.loadLyrics((data, callback) => page.send(data, callback), song, done);
+                const duration = song.duration || (!page.startingTrack ? (page.player?.duration || 0) / 1000 : 0);
+                const metadata = Object.assign({}, song, { duration });
+                Music.loadLyrics((data, callback) => page.send(data, callback), metadata, done, isCurrent);
             } else {
                 done("", null);
             }

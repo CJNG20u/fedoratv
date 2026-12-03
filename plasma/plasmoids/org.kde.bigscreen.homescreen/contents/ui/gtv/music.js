@@ -115,8 +115,11 @@ function structuredLyrics(payload) {
     return staticLyrics;
 }
 
-function loadLyrics(send, track, done) {
+function loadLyrics(send, track, done, isCurrent = () => true) {
     send({ action: "getLyricsBySongId", parameters: { id: track.id } }, (error, result) => {
+        if (!isCurrent()) {
+            return;
+        }
         const structured = structuredLyrics(result);
         if (structured) {
             done("", structured);
@@ -124,10 +127,22 @@ function loadLyrics(send, track, done) {
         }
         send({ action: "getLyrics", parameters: { artist: track.artist || "", title: track.name } },
             (fallbackError, fallback) => {
+                if (!isCurrent()) {
+                    return;
+                }
                 const text = fallback?.lyrics?.value;
                 const lyrics = typeof text === "string" && text.trim()
                     ? { synced: false, lines: text.trim().split(/\r?\n/).map(line => ({ text: line })) } : null;
-                done(error && fallbackError ? fallbackError : "", lyrics);
+                if (lyrics) {
+                    done("", lyrics);
+                    return;
+                }
+                send({ action: "lrclibLyrics", parameters: { title: track.name || "", artist: track.artist || "",
+                    album: track.album || "", duration: track.duration || 0 } }, (onlineError, online) => {
+                    if (isCurrent()) {
+                        done(onlineError, online?.lyrics || null);
+                    }
+                });
             });
     });
 }

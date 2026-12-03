@@ -62,7 +62,7 @@ Item {
             lyrics.forceActiveFocus();
             keyClick(Qt.Key_Select);
             verify(findChild(popup, "musicLyricsPanel").visible);
-            verify(findChild(popup, "musicLyricsStatus").text.includes("No lyrics"));
+            compare(findChild(popup, "musicLyricsStatus").text, "Lyrics unavailable");
             keyClick(Qt.Key_Back);
             verify(popup.opened);
             verify(lyrics.activeFocus);

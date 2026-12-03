@@ -4,12 +4,13 @@ from contextlib import ExitStack
 import importlib.util
 import io
 import json
+from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 import unittest
 from unittest.mock import Mock, patch
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
@@ -32,6 +33,96 @@ XLAB_RESULTS = {
     "getLyricsBySongId": {"lyricsList": {"structuredLyrics": []}},
     "getLyrics": {"lyrics": {}},
 }
+
+LRCLIB_TRACK = {"trackName": "First Track", "artistName": "Artist", "albumName": "Album", "duration": 227}
+
+
+class LRCLibTest(unittest.TestCase):
+    def setUp(self):
+        self.client = music.LRCLib()
+        self.client.opener = Mock()
+        sleep = patch.object(music.time, "sleep")
+        sleep.start()
+        self.addCleanup(sleep.stop)
+
+    def lookup(self, title="First Track", artist="Artist", album="Album", duration=227):
+        return self.client.lookup(title, artist, album, duration)
+
+    def response(self, data):
+        return io.BytesIO(json.dumps(data).encode())
+
+    def test_exact_timed_lyrics_parse_offsets_fractions_and_repeated_timestamps(self):
+        self.client.opener.open.return_value = self.response(dict(
+            LRCLIB_TRACK, plainLyrics="Fallback", syncedLyrics=(
+                "[ar:Artist]\n[offset:+250]\n[00:08.125]Second line\n"
+                "[00:02.5][00:13.05]First line\n[00:15]\n")))
+        expect = {"synced": True, "lines": [
+            {"start": 2250, "text": "First line"}, {"start": 7875, "text": "Second line"},
+            {"start": 12800, "text": "First line"}, {"start": 14750, "text": ""},
+        ]}
+        self.assertEqual(self.lookup("Artist - First Track (Official Video)", "Artist - Topic"), expect)
+        self.assertEqual(self.lookup(), expect)
+        self.client.opener.open.assert_called_once()
+        request = self.client.opener.open.call_args.args[0]
+        url = urlsplit(request.full_url)
+        self.assertEqual((url.scheme, url.netloc, url.path), ("https", "lrclib.net", "/api/get"))
+        self.assertEqual(parse_qs(url.query), {"track_name": ["First Track"], "artist_name": ["Artist"],
+                                              "album_name": ["Album"], "duration": ["227"]})
+        self.assertIn("FedoraTV", request.get_header("User-agent"))
+        self.assertIsNone(request.get_header("Authorization"))
+
+    def test_search_rejects_wrong_recordings_and_prefers_timed_lyrics(self):
+        synced = "[00:01.00]Words"
+        wrong = [dict(LRCLIB_TRACK, trackName="First Track (Live)", syncedLyrics=synced),
+                 dict(LRCLIB_TRACK, trackName="First Track (Remix)", syncedLyrics=synced),
+                 dict(LRCLIB_TRACK, artistName="Artist Tribute Band", syncedLyrics=synced),
+                 dict(LRCLIB_TRACK, trackName="First Track Again", syncedLyrics=synced),
+                 dict(LRCLIB_TRACK, albumName="Another Album", syncedLyrics=synced),
+                 dict(LRCLIB_TRACK, duration=238, syncedLyrics=synced)]
+        self.client.opener.open.side_effect = [
+            self.response(wrong[0]),
+            self.response([*wrong, dict(LRCLIB_TRACK, plainLyrics="Plain"), dict(LRCLIB_TRACK, syncedLyrics=synced)]),
+        ]
+        self.assertEqual(self.lookup(), {"synced": True, "lines": [{"start": 1000, "text": "Words"}]})
+        calls = self.client.opener.open.call_args_list
+        self.assertEqual([urlsplit(call.args[0].full_url).path for call in calls], ["/api/get", "/api/search"])
+
+    def test_plain_lyrics_and_negative_results_are_cached_by_recording(self):
+        self.client.opener.open.side_effect = [
+            self.response(dict(LRCLIB_TRACK, syncedLyrics="Malformed", plainLyrics="Line one\n\nLine two")),
+            self.response([]),
+            HTTPError("https://lrclib.net/api/get", 404, "", {}, None),
+            self.response([dict(LRCLIB_TRACK, plainLyrics="Wrong album")]),
+        ]
+        self.assertEqual(self.lookup(), {"synced": False, "lines": [
+            {"text": "Line one"}, {"text": ""}, {"text": "Line two"},
+        ]})
+        self.assertIsNone(self.lookup(album="Another Album"))
+        self.assertIsNone(self.lookup(album="Another Album"))
+        self.assertIsNone(self.lookup(artist="192.168.1.100"))
+        self.assertEqual(self.client.opener.open.call_count, 4)
+
+    def test_rate_limit_blocks_more_calls_and_does_not_cache_a_miss(self):
+        headers = Message()
+        headers["Retry-After"] = "120"
+        self.client.opener.open.side_effect = HTTPError("https://lrclib.net/api/get", 429, "", headers, None)
+        with patch.object(music.time, "monotonic", return_value=100):
+            with self.assertRaisesRegex(music.MusicError, "temporarily busy"):
+                self.lookup()
+        self.assertGreaterEqual(self.client.retry_until, 220)
+        with patch.object(music.time, "monotonic", return_value=219):
+            with self.assertRaisesRegex(music.MusicError, "temporarily busy"):
+                self.lookup(album="Another Album")
+        self.client.opener.open.assert_called_once()
+        self.assertFalse(self.client.cache)
+
+    def test_timeout_can_be_retried_and_does_not_cache_a_miss(self):
+        self.client.opener.open.side_effect = [
+            URLError(TimeoutError()), self.response(dict(LRCLIB_TRACK, syncedLyrics="[00:02]Recovered")),
+        ]
+        with self.assertRaises(music.MusicError):
+            self.lookup()
+        self.assertEqual(self.lookup()["lines"][0]["text"], "Recovered")
 
 
 class MusicTest(unittest.TestCase):
@@ -126,6 +217,17 @@ class MusicTest(unittest.TestCase):
                 self.assertEqual(response["status"], "ok")
                 for key, value in XLAB_RESULTS.get(action, {}).items():
                     self.assertEqual(response[key], value)
+            bridge.lyrics.opener = Mock()
+            bridge.lyrics.opener.open.return_value = io.BytesIO(json.dumps(
+                dict(LRCLIB_TRACK, syncedLyrics="[00:02.00]First line")).encode())
+            online = control("lrclibLyrics", parameters={"title": "First Track", "artist": "Artist",
+                                                         "album": "Album", "duration": 227})
+            self.assertEqual(online, {"lyrics": {"synced": True, "lines": [{"start": 2000, "text": "First line"}]}})
+            online_request = bridge.lyrics.opener.open.call_args.args[0]
+            self.assertEqual(set(parse_qs(urlsplit(online_request.full_url).query)),
+                             {"track_name", "artist_name", "album_name", "duration"})
+            self.assertNotIn("127.0.0.1", online_request.full_url)
+            self.assertNotIn("Authorization", dict(online_request.header_items()))
             self.assertEqual(control("browseSongs", parameters={"offset": 0, "byAlbum": False}),
                              {"songs": [XLAB_TRACK], "nextOffset": None, "byAlbum": False})
             control("scrobble", parameters={"id": "song", "submission": "true"})

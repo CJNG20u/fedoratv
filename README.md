@@ -230,8 +230,10 @@ Browse recent, new and frequently played albums, favorites, albums, artists,
 songs or playlists, or search the server. Selecting a song queues the loaded
 songs in that view. Choose **Queue** to select another track or **Now playing**
 for fullscreen playback controls. Audio continues when you switch tabs.
-Open **Lyrics** in Now Playing to read lyrics supplied by your music server.
-Timed lyrics follow playback when available.
+Open **Lyrics** in Now Playing to check your music server for lyrics. If it
+returns no lyrics, Fedora TV sends the track title, artist, album, and
+duration to LRCLIB to find a matching recording. Timed lyrics follow
+playback when available.
 Seeking depends on the server's byte-range support and installed codecs.
 The Songs view falls back to browsing album tracks when the server returns
 no tracks for an empty search. Songs and playlists reflect the access
@@ -333,7 +335,7 @@ The automated tests simulate task and dispatch events and check the URIs for 50 
 
 ## Privacy
 
-- **Network requests** — fedoratv contacts Stremio's Cinemeta, metahub.space (artwork), Piped/Invidious instances, i.ytimg.com and YouTube RSS, Open-Meteo (weather, plus your city name for geocoding), and any add-ons you already installed in Stremio, Nuvio or xFlowLab. Optional personalized YouTube recommendations contact YouTube directly using locally stored session cookies. Optional Music connects to your configured Subsonic server. Store metadata and operations use your configured Flatpak remotes.
+- **Network requests** — fedoratv contacts Stremio's Cinemeta, metahub.space (artwork), Piped/Invidious instances, i.ytimg.com and YouTube RSS, Open-Meteo (weather, plus your city name for geocoding), and any add-ons you already installed in Stremio, Nuvio or xFlowLab. Optional personalized YouTube recommendations contact YouTube directly using locally stored session cookies. Optional Music connects to your configured Subsonic server and looks up track metadata on LRCLIB when requested lyrics are missing. Store metadata and operations use your configured Flatpak remotes.
 - **Search and updates** send search terms to Cinemeta, YouTube, and the public Steam catalog and check the official GitHub repository for updates. Matching against installed apps, the local Store catalog, and local games happens on the device.
 - **YouTube cookies** are sensitive session credentials. Keep exports private, avoid sharing or committing them, and clear saved credentials in YouTube recommendations when no longer needed.
 - **Add-on URLs** can contain account tokens. They are read locally and never written to the cache or logs.

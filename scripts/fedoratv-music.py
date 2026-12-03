@@ -12,7 +12,9 @@ import secrets
 import subprocess
 import sys
 import time
-from collections import deque
+import unicodedata
+from collections import OrderedDict, deque
+from email.utils import parsedate_to_datetime
 from threading import Lock, Thread
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
@@ -29,6 +31,176 @@ class MusicError(Exception):
 class NoRedirects(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+LRC_TIMESTAMP = re.compile(r"\[(\d{1,3}):([0-5]\d)(?:[.:](\d{1,3}))?\]")
+
+
+def parse_lrc(text):
+    offset = re.search(r"^\s*\[offset:\s*([+-]?\d{1,9})\s*\]", text, re.I | re.M)
+    offset = int(offset[1]) if offset else 0
+    lines = []
+    for raw in text.splitlines():
+        raw = raw.lstrip("\ufeff \t")
+        position = 0
+        starts = []
+        while match := LRC_TIMESTAMP.match(raw, position):
+            fraction = (match[3] or "").ljust(3, "0")
+            starts.append(int(match[1]) * 60000 + int(match[2]) * 1000 + int(fraction) - offset)
+            position = match.end()
+        lines.extend({"start": start, "text": raw[position:].strip()} for start in starts)
+    return sorted(lines, key=lambda line: line["start"]) if any(line["text"] for line in lines) else []
+
+
+def normalize_lyrics_tag(value):
+    if not isinstance(value, str):
+        return ""
+    folded = unicodedata.normalize("NFKC", value).casefold()
+    return " ".join("".join(ch if ch.isalnum() else " " for ch in folded).split())
+
+
+def clean_lyrics_tags(title, artist, album):
+    # Remove upload labels while retaining recording and edition names.
+    artist = re.sub(r"\s*[-–—]\s*topic$", "", artist, flags=re.I).strip()
+    title = re.sub(r"\s*[\[(](?:official\s+(?:music\s+)?video|official audio|lyrics? video)[\])]\s*$",
+                   "", title, flags=re.I).strip()
+    title = re.sub(rf"^{re.escape(artist)}\s*[-–—:]\s+", "", title, count=1, flags=re.I) if artist else title
+    if normalize_lyrics_tag(album) in {"unknown", "unknown album", "singles", "youtube stream", "youtube music"}:
+        album = ""
+    return title, artist, album
+
+
+def lrclib_match(record, title, artist, album, duration):
+    if not isinstance(record, dict):
+        return None
+    title_key, artist_key, album_key = map(normalize_lyrics_tag, clean_lyrics_tags(title, artist, album))
+    tags = (record.get("trackName") or record.get("name"), record.get("artistName"), record.get("albumName"))
+    candidate_title, candidate_artist, candidate_album = map(
+        normalize_lyrics_tag, clean_lyrics_tags(*(value if isinstance(value, str) else "" for value in tags)))
+    seconds = record.get("duration")
+    if (candidate_title != title_key or candidate_artist != artist_key
+            or (album_key and candidate_album != album_key)
+            or (duration and (type(seconds) not in (int, float)
+                              or not duration - 2 <= seconds <= duration + 2))):
+        return None
+    if record.get("instrumental") is True:
+        return {"synced": False, "lines": []}
+    synced = record.get("syncedLyrics")
+    lines = parse_lrc(synced) if isinstance(synced, str) else []
+    if lines:
+        return {"synced": True, "lines": lines}
+    plain = record.get("plainLyrics")
+    if isinstance(plain, str) and plain.strip():
+        return {"synced": False, "lines": [{"text": line} for line in plain.strip().splitlines()]}
+    return None
+
+
+class LRCLib:
+    def __init__(self):
+        self.opener = build_opener(ProxyHandler({}), NoRedirects())
+        self.lock = Lock()
+        self.cache = OrderedDict()
+        self.next_request = 0
+        self.retry_until = 0
+
+    def lookup(self, title, artist, album, duration):
+        tags = (title, artist, album)
+        if any(not isinstance(tag, str) or len(tag) > 512 for tag in tags):
+            raise MusicError("Invalid track metadata.")
+        # URL-like and IP-like tags sometimes come from channel names or file names.
+        if any(re.search(r"://|\b(?:\d{1,3}\.){3}\d{1,3}\b|(?i::[0-9a-f]*:[0-9a-f]*)", tag)
+               for tag in tags):
+            return None
+        title, artist, album = clean_lyrics_tags(*(tag.strip() for tag in tags))
+        if type(duration) not in (int, float):
+            raise MusicError("Invalid track duration.")
+        duration = round(duration) if 1 <= duration <= 3600 else 0
+        keys = tuple(map(normalize_lyrics_tag, (title, artist, album)))
+        if (not keys[0] or keys[1] in {"", "unknown", "unknown artist", "various artists"}
+                or not (keys[2] or duration)):
+            return None
+
+        key = (*keys, duration)
+        with self.lock:
+            cached = self.cache.get(key)
+            if cached and time.monotonic() < cached[0]:
+                self.cache.move_to_end(key)
+                return cached[1]
+            result = self.fetch(title, artist, album, duration)
+            self.cache[key] = (time.monotonic() + (21600 if result else 900), result)
+            self.cache.move_to_end(key)
+            if len(self.cache) > 128:
+                self.cache.popitem(last=False)
+            return result
+
+    def fetch(self, title, artist, album, duration):
+        query = {"track_name": title, "artist_name": artist}
+        if album:
+            query["album_name"] = album
+        signature = dict(query, duration=duration) if duration else query
+        target = (title, artist, album, duration)
+        exact = lrclib_match(self.request("get", signature), *target)
+        if exact and (exact["synced"] or not exact["lines"]):
+            return exact if exact["lines"] else None
+        best = exact
+        try:
+            results = self.request("search", query)
+            if results is None:  # HTTP 404
+                results = []
+            if not isinstance(results, list):
+                raise MusicError("LRCLIB returned an invalid response.")
+        except MusicError:
+            if exact:
+                return exact
+            raise
+        for record in results:
+            candidate = lrclib_match(record, *target)
+            if candidate and candidate["synced"]:
+                return candidate
+            if candidate and candidate["lines"] and best is None:
+                best = candidate
+        return best
+
+    def request(self, endpoint, query):
+        now = time.monotonic()
+        if now < self.retry_until:
+            raise MusicError("LRCLIB is temporarily busy. Try lyrics again later.")
+        time.sleep(max(0, self.next_request - now))
+        request = Request(f"https://lrclib.net/api/{endpoint}?" + urlencode(query), headers={
+            "Accept": "application/json",
+            "User-Agent": "FedoraTV/1.0 (https://github.com/CJNG20u/fedoratv)",
+        })
+        try:
+            with self.opener.open(request, timeout=5) as response:
+                data = response.read(2 * 1024 * 1024 + 1)
+                if len(data) > 2 * 1024 * 1024:
+                    raise MusicError("LRCLIB returned an oversized response.")
+                return json.loads(data)
+        except HTTPError as err:
+            with err:
+                if err.code == 404:
+                    return None
+                if err.code in (429, 503):
+                    self.defer_retry(err.headers.get("Retry-After"), 60 if err.code == 429 else 5)
+                    raise MusicError("LRCLIB is temporarily busy. Try lyrics again later.") from None
+                raise MusicError("LRCLIB could not complete the request.") from None
+        except (URLError, OSError, ValueError):
+            raise MusicError("LRCLIB could not be reached or returned an invalid response.") from None
+        finally:
+            self.next_request = time.monotonic() + 0.35
+
+    def defer_retry(self, header, default):
+        delay = default
+        if header:
+            try:
+                delay = int(header)
+            except ValueError:
+                try:
+                    delay = parsedate_to_datetime(header).timestamp() - time.time()
+                except (ValueError, TypeError, OverflowError):
+                    pass
+        delay = max(1, delay)
+        self.retry_until = time.monotonic() + delay + secrets.randbelow(1000) / 1000
 
 
 def auth_params(user, password, salt):
@@ -378,6 +550,7 @@ class Bridge(ThreadingHTTPServer):
         self.last_seen = time.monotonic()
         self.timeout = 5
         self.client = None
+        self.lyrics = LRCLib()
         self.generation = secrets.token_hex(8)
         try:
             self.controls = MediaControls()
@@ -461,6 +634,9 @@ class Handler(BaseHTTPRequestHandler):
                 parameters = request.get("parameters", {})
                 if action == "browseSongs":
                     payload = client.browse_songs(parameters["offset"], parameters["byAlbum"])
+                elif action == "lrclibLyrics":
+                    payload = {"lyrics": self.server.lyrics.lookup(
+                        parameters["title"], parameters["artist"], parameters["album"], parameters["duration"])}
                 elif action == "checkStream":
                     with client.open_media(False, parameters, {"Range": "bytes=0-0"}):
                         payload = {}

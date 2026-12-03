@@ -93,11 +93,38 @@ test("lyrics fall back to static Subsonic lyrics and handle xLab’s empty respo
             calls.push(data(request));
             done("", request.action === "getLyrics" ? { lyrics: { value: text } }
                 : { lyricsList: { structuredLyrics: [] } });
-        }, { id: "42", artist: "Artist", name: "Track" }, (error, lyrics) => {
+        }, { id: "42", artist: "Artist", name: "Track", album: "Album", duration: 220 }, (error, lyrics) => {
             assert.equal(error, "");
             assert.deepEqual(data(lyrics), text ? { synced: false, lines: [{ text: "Line one" }, { text: "Line two" }] } : null);
             assert.equal(music.lyricIndex(lyrics, 3000), -1);
         });
         assert.deepEqual(calls[1], { action: "getLyrics", parameters: { artist: "Artist", title: "Track" } });
+        assert.deepEqual(calls.slice(2), text ? [] : [{
+            action: "lrclibLyrics", parameters: { title: "Track", artist: "Artist", album: "Album", duration: 220 }
+        }]);
     }
+});
+
+test("LRCLIB's response reaches the lyric timeline only for the current track", () => {
+    const track = { id: "42", name: "Track", artist: "Artist", album: "Album", duration: 220 };
+    const lyrics = { synced: true, lines: [{ start: 1200, text: "First line" }, { start: 3000, text: "Second line" }] };
+    const pending = [];
+    const received = [];
+    let serial = 1;
+    const send = (request, done) => pending.push({ request, done });
+    music.loadLyrics(send, track, (error, result) => received.push({ error, result }), () => serial === 1);
+    pending.shift().done("", {});
+    pending.shift().done("", {});
+    const staleLRCLib = pending.shift();
+    assert.equal(staleLRCLib.request.action, "lrclibLyrics");
+    serial = 2;
+    staleLRCLib.done("", { lyrics });
+    assert.equal(received.length, 0);
+
+    music.loadLyrics(send, { ...track, id: "43" }, (error, result) => received.push({ error, result }), () => serial === 2);
+    pending.shift().done("Unsupported", {});
+    pending.shift().done("", {});
+    pending.shift().done("", { lyrics });
+    assert.deepEqual(data(received), [{ error: "", result: lyrics }]);
+    assert.equal(music.lyricIndex(received[0].result, 3100), 1);
 });
