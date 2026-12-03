@@ -2,3 +2,7 @@ __pycache__/
 *.pyc
 *.tmp
 .lintprobe_*
+
+# Per-user Music credentials and private atomic-write files.
+music.json
+.music-*

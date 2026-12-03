@@ -13,7 +13,7 @@ from unittest.mock import patch
 from test_music import music
 
 ROOT = Path(__file__).resolve().parents[1]
-CREDENTIALS = {"url": "http://192.168.1.100:3000", "username": "listener", "password": "app-password"}
+CREDENTIALS = {"url": "http://192.168.50.10:3000", "username": "test-listener", "password": "test-only-password"}
 
 
 class MusicConfigTest(unittest.TestCase):
@@ -140,6 +140,39 @@ class MusicConfigTest(unittest.TestCase):
         self.assertEqual(destination.read_text(), "old helper")
         self.assertEqual(self.file.read_bytes(), old_contents)
         self.assertEqual(weather.read_bytes(), saved_weather)
+
+    def test_staging_and_update_snapshots_reject_misplaced_music_files(self):
+        installer = (ROOT / "install.sh").read_text()
+        staging = installer.split("check_package_tree() {", 1)[1].split("stage_helpers() {", 1)[0]
+        script = """
+        set -eu
+        die() { printf '%s\n' "$1" >&2; exit 1; }
+        STOCK=$1
+        SRC=$2
+        PKGID=fixture
+        TARGET=$3
+        """ + "check_package_tree() {" + staging + 'stage_package "$4"\n'
+        stock, source, target, output = (self.home / name for name in ("stock", "source", "target", "output"))
+        overlay = source / "plasma/plasmoids/fixture"
+        for directory in (stock, overlay, target):
+            directory.mkdir(parents=True)
+        spec = importlib.util.spec_from_file_location("update", ROOT / "scripts/fedoratv-update.py")
+        updater = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(updater)
+        for directory, name in ((stock, "music.json"), (overlay, ".music-fixture"), (target, "music.json")):
+            with self.subTest(directory=directory.name):
+                misplaced = directory / name
+                misplaced.write_text("dummy-only")
+                result = subprocess.run(["bash", "-c", script, "test", stock, source, target, output],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("Local Music settings", result.stderr)
+                self.assertNotIn("dummy-only", result.stdout + result.stderr)
+                self.assertFalse(output.exists())
+                with self.assertRaisesRegex(RuntimeError, "Local Music settings"):
+                    updater.copy(directory, output)
+                self.assertTrue(misplaced.exists())
+                misplaced.unlink()
 
     def test_installer_defaults_only_seed_fresh_config(self):
         # Exercise the exact installer block without installing a homescreen into the test user's account.

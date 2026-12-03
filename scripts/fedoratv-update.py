@@ -112,9 +112,15 @@ def copy(source, destination):
     if source.is_symlink():
         destination.symlink_to(source.readlink())
     elif source.is_dir():
-        shutil.copytree(source, destination, symlinks=True)
+        shutil.copytree(source, destination, symlinks=True, ignore=check_package_entries)
     else:
         shutil.copy2(source, destination)
+
+
+def check_package_entries(_directory, names):
+    if any(name == "music.json" or name.startswith(".music-") for name in names):
+        raise RuntimeError("Local Music settings were found in a package tree. Move them to your XDG config directory.")
+    return []
 
 
 def replace(source, destination):

@@ -220,7 +220,7 @@ choose **Test connection** and **Save**. Press OK in a field for the remote
 keyboard and use **Layout** to switch between lowercase, uppercase and symbols.
 Use the final HTTPS URL with a trusted TLS certificate for public servers.
 On a trusted LAN, Music accepts HTTP URLs with private IPv4 addresses such as
-`http://192.168.1.100:3000`, as well as loopback addresses and `localhost`.
+`http://192.168.50.10:3000`, as well as loopback addresses and `localhost`.
 HTTP traffic is unencrypted. Use **Disconnect / Forget server** to remove the
 saved connection. If Secret Service is locked, Fedora TV stops restoring the
 connection immediately and finishes removing the keyring copy when it can

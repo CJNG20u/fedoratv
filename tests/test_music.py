@@ -101,7 +101,7 @@ class LRCLibTest(unittest.TestCase):
         ]})
         self.assertIsNone(self.lookup(album="Another Album"))
         self.assertIsNone(self.lookup(album="Another Album"))
-        self.assertIsNone(self.lookup(artist="192.168.1.100"))
+        self.assertIsNone(self.lookup(artist="192.168.50.10"))
         self.assertEqual(self.client.opener.open.call_count, 4)
 
     def test_rate_limit_blocks_more_calls_and_does_not_cache_a_miss(self):
@@ -134,7 +134,7 @@ class MusicTest(unittest.TestCase):
         self.assertNotIn("p", params)
 
     def test_server_urls(self):
-        for url in ("http://192.168.1.100:3000", "http://10.0.0.1", "http://172.16.0.1",
+        for url in ("http://192.168.50.10:3000", "http://10.0.0.1", "http://172.16.0.1",
                     "http://172.31.255.254", "http://127.0.0.2", "http://[::1]",
                     "http://localhost", "https://music.example.org", "https://8.8.8.8"):
             with self.subTest(url=url):
@@ -276,7 +276,7 @@ class MusicTest(unittest.TestCase):
             self.assertNotIn("p", query)
 
     def test_song_browse_pages_search_and_falls_back_to_album_tracks(self):
-        client = music.Client("http://192.168.1.100:3000", "joe", "sesame")
+        client = music.Client("http://192.168.50.10:3000", "joe", "sesame")
         client.api = Mock(side_effect=[
             {"searchResult3": {"song": [dict(XLAB_TRACK, id=str(i)) for i in range(20)]}},
             {"searchResult3": {"song": [XLAB_TRACK]}},

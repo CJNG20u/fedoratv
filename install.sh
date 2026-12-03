@@ -84,10 +84,21 @@ if [ -z "$SRC" ]; then
 fi
 [ -d "$SRC/plasma/plasmoids/$PKGID" ] || die "Incomplete source tree: $SRC"
 
+check_package_tree() {
+    local directory="$1" credential
+    [ -d "$directory" ] || return 0
+    credential=$(find "$directory/." \( -name music.json -o -name '.music-*' \) -print -quit 2>/dev/null) \
+        || die "Could not check the package tree for local Music settings."
+    [ -z "$credential" ] || die "Local Music settings were found in a package tree. Move them to your XDG config directory."
+}
+
 # Shared by the interactive installer and the per-user updater.
 stage_package() {
     local stage="$1"
     [ -d "$STOCK" ] || die "Plasma Bigscreen is not installed (missing $STOCK)."
+    check_package_tree "$STOCK"
+    check_package_tree "$SRC/plasma/plasmoids/$PKGID"
+    check_package_tree "$TARGET"
     cp -a "$STOCK" "$stage"
     cp -a "$SRC/plasma/plasmoids/$PKGID/." "$stage/"
     python3 "$SRC/scripts/prepare-homescreen.py" "$stage" || die "Could not prepare crash-safe homescreen QML."
@@ -181,6 +192,7 @@ else
     say "Backing up current state to $BK"
     mkdir -p "$BK/config"
     if [ -d "$DATA/plasma" ]; then
+        check_package_tree "$DATA/plasma"
         cp -a "$DATA/plasma" "$BK/plasma"
     fi
     for f in fedoratvrc plasma-bigscreen-inputhandlerrc; do
