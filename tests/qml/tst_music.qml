@@ -9,6 +9,25 @@ Item {
     width: 1000
     height: 700
     function i18n(message) { return message; }
+    property var requests: []
+
+    function libraryResponse(request) {
+        requests.push(request);
+        if (request.action === "getAlbumList2" && request.parameters.type === "newest") {
+            const count = request.parameters.offset ? 2 : 20;
+            const start = request.parameters.offset;
+            return { albumList2: { album: Array.from({ length: count }, (_, index) => ({
+                id: "album-" + (start + index), name: "Album " + (start + index), artist: "Artist", coverArt: "cover"
+            })) } };
+        }
+        if (request.action === "browseSongs") {
+            return { songs: [{ id: "42", title: "First Track", artist: "Artist", duration: 227 }] };
+        }
+        if (request.action === "getPlaylists") {
+            return { playlists: { playlist: [{ id: "pl-7", name: "Road Trip", owner: "Test", songCount: 4 }] } };
+        }
+        return {};
+    }
 
     Gtv.GtvMusicPage {
         id: music
@@ -16,6 +35,7 @@ Item {
         popupHost: scene
         sideMargin: 30
         contentTop: 35
+        libraryRequest: (request, done) => done("", scene.libraryResponse(request))
     }
 
     Gtv.GtvMusicNowPlaying {
@@ -31,6 +51,8 @@ Item {
         when: windowShown
 
         function init() {
+            music.resetLibrary();
+            scene.requests = [];
             music.generation = "test";
             music.section = "playlists";
             music.items = [
@@ -40,7 +62,76 @@ Item {
             ];
         }
 
+        function test_overviewRendersShelvesReusesPageAndRestoresFocus() {
+            scene.height = 420;
+            music.resetLibrary();
+            music.loadOverview();
+            const feature = findChild(music, "musicFeatured");
+            const newest = findChild(music, "musicShelf_newest");
+            const songs = findChild(music, "musicShelf_songs");
+            const recent = findChild(music, "musicShelf_recent");
+            const overview = findChild(music, "musicOverview");
+            tryVerify(() => feature.visible && newest.visible && songs.visible);
+            verify(!recent.visible);
+            compare(newest.entries.length, 8);
+            verify(songs.compact);
+            compare(scene.requests.length, 8);
+            feature.forceActiveFocus();
+            keyClick(Qt.Key_Down);
+            verify(newest.activeFocus);
+            keyClick(Qt.Key_Down);
+            verify(songs.activeFocus);
+            tryVerify(() => overview.contentY > 0);
+            keyClick(Qt.Key_Up);
+            verify(newest.activeFocus);
+            const seeAll = findChild(newest, "musicSeeAll");
+            for (let index = 0; index < newest.entries.length; ++index) {
+                keyClick(Qt.Key_Right);
+            }
+            verify(seeAll.activeFocus);
+            keyClick(Qt.Key_Return);
+            compare(music.section, "newest");
+            compare(scene.requests.length, 8);
+            const library = findChild(music, "musicLibrary");
+            tryCompare(library, "count", 20);
+            library.forceActiveFocus();
+            library.currentIndex = 19;
+            tryCompare(library, "count", 22);
+            compare(library.currentIndex, 19);
+            compare(scene.requests[8].parameters.offset, 20);
+            keyClick(Qt.Key_Escape);
+            compare(music.section, "overview");
+            tryVerify(() => seeAll.activeFocus);
+        }
+
+        function test_miniPlayerOpensExistingPlayerAndKeepsQueue() {
+            music.choose(music.items[0], 0);
+            const popup = findChild(music, "musicNowPlaying");
+            tryCompare(popup, "opened", true);
+            keyClick(Qt.Key_Back);
+            tryCompare(popup, "visible", false);
+            const mini = findChild(music, "musicMiniPlayer");
+            const miniTrack = findChild(mini, "musicMiniTrack");
+            verify(mini.visible);
+            const serial = music.trackSerial;
+            const source = music.player?.source;
+            miniTrack.forceActiveFocus();
+            keyClick(Qt.Key_Return);
+            tryCompare(popup, "opened", true);
+            compare(music.trackSerial, serial);
+            compare(music.player?.source, source);
+            keyClick(Qt.Key_Escape);
+            tryCompare(popup, "visible", false);
+            verify(miniTrack.activeFocus);
+            findChild(mini, "musicMiniNext").forceActiveFocus();
+            keyClick(Qt.Key_Select);
+            compare(music.track.id, "37");
+            compare(music.queue.length, 3);
+            verify(!popup.opened);
+        }
+
         function cleanup() {
+            scene.height = 700;
             lyricsPlayer.close();
             tryCompare(lyricsPlayer, "visible", false);
             lyricsPlayer.canSeek = false;
@@ -125,7 +216,7 @@ Item {
         function test_keyboardSelectionAndBack() {
             const library = findChild(music, "musicLibrary");
             library.forceActiveFocus();
-            tryVerify(() => library.listView.currentItem?.activeFocus);
+            tryVerify(() => library.currentItem?.activeFocus);
             keyClick(Qt.Key_Right);
             keyClick(Qt.Key_Select);
             const popup = findChild(music, "musicNowPlaying");
@@ -139,7 +230,7 @@ Item {
             compare(music.track.id, "42");
             keyClick(Qt.Key_Back);
             tryCompare(popup, "opened", false);
-            tryVerify(() => library.listView.currentItem?.activeFocus);
+            tryVerify(() => library.currentItem?.activeFocus);
             music.switchSection("queue");
             compare(music.items.length, 3);
             compare(music.queueIndex, 2);
@@ -147,8 +238,8 @@ Item {
 
         function test_mouseSelectionAndPlaybackError() {
             const library = findChild(music, "musicLibrary");
-            tryVerify(() => library.listView.itemAtIndex(0) !== null);
-            const item = library.listView.itemAtIndex(0);
+            tryVerify(() => library.itemAtIndex(0) !== null);
+            const item = library.itemAtIndex(0);
             mouseClick(item, item.width / 2, item.height / 2);
             const popup = findChild(music, "musicNowPlaying");
             tryCompare(popup, "opened", true);

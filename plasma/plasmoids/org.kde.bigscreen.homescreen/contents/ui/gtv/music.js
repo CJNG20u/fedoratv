@@ -3,6 +3,7 @@
 .pragma library
 
 const pageSize = 20;
+const previewSize = 8;
 const albums = { recent: "recent", newest: "newest", frequent: "frequent", albums: "alphabeticalByName" };
 
 function request(section, offset, query, selection, byAlbum = false) {
@@ -30,11 +31,21 @@ function list(value) {
 
 function collection(payload, key, kind) {
     return list(payload?.[key]).filter(item => item && (typeof item.id === "string" && item.id !== ""
-        || typeof item.id === "number")).map(item => ({
-        id: String(item.id), kind, name: String(item.title || item.name || ""),
-        artist: String(item.artist || ""), album: String(item.album || ""),
-        art: String(item.coverArt || (kind === "artist" ? item.id : "")), duration: Number(item.duration) || 0
-    }));
+        || typeof item.id === "number")).map(item => {
+        const entry = {
+            id: String(item.id), kind, name: String(item.title || item.name || ""),
+            artist: String(item.artist || ""), album: String(item.album || ""),
+            art: String(item.coverArt || (kind === "artist" ? item.id : "")), duration: Number(item.duration) || 0
+        };
+        if (item.owner) {
+            entry.secondary = String(item.owner);
+        }
+        const count = item.songCount ?? item.albumCount;
+        if (Number.isInteger(count)) {
+            entry.count = count;
+        }
+        return entry;
+    });
 }
 
 function unpack(request, result) {
@@ -85,6 +96,34 @@ function songQueue(items, rowIndex) {
     const index = items[rowIndex]?.kind === "song"
         ? items.slice(0, rowIndex).filter(item => item.kind === "song").length : -1;
     return { songs, index };
+}
+
+function featuredAlbum(shelves) {
+    let fallback = null;
+    for (const section of ["newest", "recent", "albums", "frequent"]) {
+        const albums = shelves[section]?.items || [];
+        const featured = albums.find(item => item.kind === "album" && item.art);
+        if (featured) {
+            return { section, item: featured };
+        }
+        const first = albums.find(item => item.kind === "album");
+        if (!fallback && first) {
+            fallback = { section, item: first };
+        }
+    }
+    return fallback;
+}
+
+function appendPage(previous, next) {
+    const seen = new Set(previous.map(item => item.kind + ":" + item.id));
+    return previous.concat(next.filter(item => {
+        const key = item.kind + ":" + item.id;
+        if (seen.has(key)) {
+            return false;
+        }
+        seen.add(key);
+        return true;
+    }));
 }
 
 function mediaUrl(bridge, generation, route, id, artSize = 480) {

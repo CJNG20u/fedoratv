@@ -8,8 +8,19 @@ const vm = require("node:vm");
 
 const ui = path.join(__dirname, "../plasma/plasmoids/org.kde.bigscreen.homescreen/contents/ui");
 const music = vm.runInNewContext(fs.readFileSync(path.join(ui, "gtv/music.js"), "utf8")
-    .replace(".pragma library", "") + "\n({ request, unpack, songQueue, mediaUrl, loadLyrics, lyricIndex, shuffleQueue, nextIndex, pageSize });");
+    .replace(".pragma library", "") + "\n({ request, unpack, songQueue, mediaUrl, loadLyrics, lyricIndex, shuffleQueue, nextIndex, pageSize, featuredAlbum, appendPage });");
 const data = value => JSON.parse(JSON.stringify(value));
+
+test("featured library metadata and pagination retain real albums and distinct media types", () => {
+    const recent = { id: "recent", kind: "album", art: "art-recent" };
+    const newest = { id: "newest", kind: "album", art: "art-new" };
+    const bare = { id: "bare", kind: "album", art: "" };
+    assert.deepEqual(data(music.featuredAlbum({ newest: { items: [newest] }, recent: { items: [recent] } })),
+        { section: "newest", item: newest });
+    assert.deepEqual(data(music.featuredAlbum({ newest: { items: [bare] } })), { section: "newest", item: bare });
+    const song = { id: "newest", kind: "song" };
+    assert.deepEqual(data(music.appendPage([newest], [newest, song, { ...song }, recent])), [newest, song, recent]);
+});
 
 test("library pages request appropriate Subsonic endpoints and offsets", () => {
     const recent = music.request("recent", 20, "");

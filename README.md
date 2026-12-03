@@ -226,10 +226,12 @@ Music needs Fedora's optional `qt6-qtmultimedia` package for playback and
 collection is already unlocked, Save stores the connection there. Otherwise
 Save applies to the current session. Music never asks to unlock a wallet.
 
-Browse recent, new and frequently played albums, favorites, albums, artists,
-songs or playlists, or search the server. Selecting a song queues the loaded
-songs in that view. Choose **Queue** to select another track or **Now playing**
-for fullscreen playback controls. Audio continues when you switch tabs.
+The Library shows recent, new and frequently played albums, favorites, artists,
+songs and playlists from your server. Choose **See all** or a category to
+browse its full collection. More results load as you approach the end.
+Selecting a song queues the loaded songs in that view. The mini-player gives
+you playback controls, **Queue**, and access to fullscreen Now Playing.
+Audio continues when you switch tabs.
 Open **Lyrics** in Now Playing to check your music server for lyrics. If it
 returns no lyrics, Fedora TV sends the track title, artist, album, and
 duration to LRCLIB to find a matching recording. Timed lyrics follow

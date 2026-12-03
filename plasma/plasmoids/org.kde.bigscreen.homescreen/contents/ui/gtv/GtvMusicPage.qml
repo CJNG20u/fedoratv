@@ -5,6 +5,7 @@ import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Window
 import org.kde.bigscreen as Bigscreen
+import org.kde.kirigami as Kirigami
 import "music.js" as Music
 
 FocusScope {
@@ -25,12 +26,14 @@ FocusScope {
     property bool configuring: false
     property bool loading: false
     property int requestId: 0
-    property string section: "recent"
+    property string section: "overview"
     property var selections: []
     property var items: []
     property int offset: 0
     property bool songsByAlbum: false
     property bool more: false
+    property bool appendingPage: false
+    property var libraryRequest: (request, done) => page.send(request, done)
     property var queue: []
     property var orderedQueue: []
     property int queueIndex: -1
@@ -44,12 +47,25 @@ FocusScope {
     property int trackSerial: 0
     property bool startingTrack: false
     property Item returnFromPlayer: null
+    property Item returnFromMini: null
+    property var libraryHistory: []
+    property var shelves: ({})
+    property int overviewRequest: 0
+    property bool overviewLoading: false
+    property string overviewError: ""
+    readonly property var featured: Music.featuredAlbum(shelves)
+    readonly property var categories: [
+        { key: "recent", title: i18n("Recently played") }, { key: "newest", title: i18n("Recently added") },
+        { key: "frequent", title: i18n("Frequently played") }, { key: "favorites", title: i18n("Favorites") },
+        { key: "albums", title: i18n("Albums") }, { key: "artists", title: i18n("Artists") },
+        { key: "songs", title: i18n("Songs") }, { key: "playlists", title: i18n("Playlists") }
+    ]
     readonly property var track: queue[queueIndex] || null
     readonly property var player: playback.item
     readonly property real trackDuration: player?.duration || (track?.duration || 0) * 1000
 
     function focusFirst() {
-        settingsTab.forceActiveFocus();
+        (connected ? sections : settingsTab).forceActiveFocus();
         if (!bridge && !configuring) {
             configuring = true;
             startBridge();
@@ -71,7 +87,8 @@ FocusScope {
             if (result.generation) {
                 generation = result.generation;
                 mpris = result.mpris;
-                load(true);
+                resetLibrary();
+                loadOverview();
             }
         });
     }
@@ -116,8 +133,8 @@ FocusScope {
                 generation = result.generation;
                 mpris = result.mpris;
                 notice = settings.message;
-                selections = [];
-                load(true);
+                resetLibrary();
+                loadOverview();
                 password.clear();
                 settings.close();
             }
@@ -132,8 +149,7 @@ FocusScope {
         generation = "";
         requestId++;
         loading = false;
-        items = [];
-        selections = [];
+        resetLibrary();
         resetPlayback();
         server.clear();
         username.clear();
@@ -171,6 +187,8 @@ FocusScope {
             songsByAlbum = false;
             items = [];
             more = false;
+            library.currentIndex = 0;
+            library.positionViewAtBeginning();
         }
         const selection = selections[selections.length - 1];
         if (section === "queue") {
@@ -184,7 +202,7 @@ FocusScope {
         }
         const request = Music.request(section, offset, search.text.trim(), selection, songsByAlbum);
         loading = true;
-        send(request, (error, result) => {
+        libraryRequest(request, (error, result) => {
             if (id !== requestId) {
                 return;
             }
@@ -192,20 +210,126 @@ FocusScope {
             notice = error;
             if (!error) {
                 var data = Music.unpack(request, result);
-                items = items.concat(data.items);
-                more = data.paginated;
+                const previousCount = items.length;
+                appendingPage = !reset;
+                items = reset ? data.items : Music.appendPage(items, data.items);
+                appendingPage = false;
+                more = data.paginated && (items.length > previousCount || (data.byAlbum && !data.items.length));
                 offset = data.nextOffset ?? offset + Music.pageSize;
                 songsByAlbum = data.byAlbum === true;
             }
         });
     }
 
-    function switchSection(value) {
+    function resetLibrary() {
+        overviewRequest++;
+        requestId++;
+        overviewLoading = false;
+        loading = false;
+        shelves = {};
+        overviewError = "";
+        libraryHistory = [];
+        selections = [];
+        items = [];
+        section = "overview";
+        overview.contentY = 0;
+    }
+
+    function loadOverview() {
+        if (!connected || overviewLoading) {
+            return;
+        }
+        const token = ++overviewRequest;
+        overviewLoading = true;
+        overviewError = "";
+        loadShelf(token, 0);
+    }
+
+    function loadShelf(token, index) {
+        if (token !== overviewRequest) {
+            return;
+        }
+        if (index === categories.length) {
+            overviewLoading = false;
+            return;
+        }
+        const sectionKey = categories[index].key;
+        const request = Music.request(sectionKey, 0, "");
+        libraryRequest(request, (error, result) => {
+            if (token !== overviewRequest) {
+                return;
+            }
+            if (error) {
+                overviewError = error;
+            } else {
+                const updated = Object.assign({}, shelves);
+                updated[sectionKey] = Music.unpack(request, result);
+                shelves = updated;
+            }
+            loadShelf(token, index + 1);
+        });
+    }
+
+    function snapshot(origin) {
+        return { section, selections, items, offset, songsByAlbum, more, notice,
+            index: library.currentIndex, origin };
+    }
+
+    function backInLibrary() {
+        if (!libraryHistory.length) {
+            switchSection("overview");
+            sections.forceActiveFocus();
+            return;
+        }
+        const previous = libraryHistory[libraryHistory.length - 1];
+        libraryHistory = libraryHistory.slice(0, -1);
+        requestId++;
+        loading = false;
+        section = previous.section;
+        selections = previous.selections;
+        items = previous.items;
+        offset = previous.offset;
+        songsByAlbum = previous.songsByAlbum;
+        more = previous.more;
+        notice = previous.notice;
+        if (previous.origin?.visible) {
+            previous.origin.forceActiveFocus();
+        } else {
+            focusLibrary();
+        }
+        if (section !== "overview") {
+            library.currentIndex = previous.index;
+            library.positionViewAtIndex(previous.index, GridView.Contain);
+        }
+    }
+
+    function switchSection(value, origin) {
+        libraryHistory = origin ? [snapshot(origin)] : [];
         section = value;
         selections = [];
-        load(true);
-        if (section === "search") {
-            search.forceActiveFocus();
+        if (value === "overview") {
+            requestId++;
+            loading = false;
+            notice = "";
+            if (!Object.keys(shelves).length) {
+                loadOverview();
+            }
+        } else if (shelves[value]?.items.length) {
+            requestId++;
+            loading = false;
+            notice = "";
+            const data = shelves[value];
+            items = data.items;
+            offset = data.nextOffset ?? Music.pageSize;
+            more = data.paginated;
+            songsByAlbum = data.byAlbum === true;
+            library.currentIndex = 0;
+            library.positionViewAtBeginning();
+        } else {
+            load(true);
+        }
+        if (origin || section === "search") {
+            focusLibrary();
         }
     }
 
@@ -218,17 +342,21 @@ FocusScope {
         nowPlaying.open();
     }
 
-    function choose(item, rowIndex) {
+    function choose(item, rowIndex, origin = library, sourceItems = items) {
         if (item.kind !== "song") {
+            libraryHistory = libraryHistory.concat([snapshot(origin)]);
+            if (section === "overview") {
+                section = item.kind;
+            }
             selections = selections.concat([item]);
             load(true);
-            up.forceActiveFocus();
+            backTab.forceActiveFocus();
             return;
         }
         if (section === "queue") {
             playAt(rowIndex);
         } else {
-            const selected = Music.songQueue(items, rowIndex);
+            const selected = Music.songQueue(sourceItems, rowIndex);
             if (selected.index < 0) {
                 playbackError = i18n("The selected track is no longer in the list.");
                 return;
@@ -238,7 +366,7 @@ FocusScope {
             playAt(shuffle ? 0 : selected.index);
         }
         if (track) {
-            showNowPlaying(library);
+            showNowPlaying(origin);
         }
     }
 
@@ -433,9 +561,7 @@ FocusScope {
         onTriggered: page.send({ action: "heartbeat" }, (error) => {
             if (error && !page.configuring) {
                 page.generation = "";
-                page.requestId++;
-                page.loading = false;
-                page.items = [];
+                page.resetLibrary();
                 page.resetPlayback();
                 page.bridge = "";
                 page.notice = error;
@@ -443,229 +569,614 @@ FocusScope {
         })
     }
 
-    Keys.onPressed: event => {
-        if (event.key === Qt.Key_Back && page.selections.length) {
-            page.selections = page.selections.slice(0, -1);
-            page.load(true);
+    function categoryTitle(key) {
+        return categories.find(category => category.key === key)?.title
+            || (key === "search" ? i18n("Search") : key === "queue" ? i18n("Queue") : i18n("Library"));
+    }
+
+    function focusMini(origin) {
+        if (mini.visible) {
+            returnFromMini = origin;
+            miniTrack.forceActiveFocus();
+        }
+    }
+
+    function focusFromMini() {
+        if (returnFromMini?.visible) {
+            returnFromMini.forceActiveFocus();
+        } else {
+            focusLibrary();
+        }
+    }
+
+    function focusLibrary() {
+        if (section === "overview") {
+            moveShelf(-2, 1);
+        } else if (search.visible) {
+            search.forceActiveFocus();
+        } else if (backTab.visible) {
+            backTab.forceActiveFocus();
+        } else if (library.count) {
             library.forceActiveFocus();
+        } else if (detailAction.visible) {
+            detailAction.forceActiveFocus();
+        } else {
+            sections.forceActiveFocus();
+        }
+    }
+
+    function moveShelf(index, direction) {
+        for (let next = index + direction; next >= -1 && next < shelfRepeater.count; next += direction) {
+            const target = next === -1 ? feature : shelfRepeater.itemAt(next);
+            if (target?.visible) {
+                target.forceActiveFocus();
+                return;
+            }
+        }
+        if (direction < 0 || index === -2) {
+            (overviewRetry.visible ? overviewRetry : sections).forceActiveFocus();
+        } else if (overviewRetry.visible) {
+            overviewRetry.forceActiveFocus();
+            revealShelf(overviewRetry);
+        } else {
+            focusMini(index === -1 ? feature : shelfRepeater.itemAt(index));
+        }
+    }
+
+    function revealShelf(item) {
+        const top = item.y - 5 * u;
+        const bottom = item.y + item.height + 5 * u;
+        if (top < overview.contentY) {
+            overview.contentY = Math.max(0, top);
+        } else if (bottom > overview.contentY + overview.height) {
+            overview.contentY = Math.min(Math.max(0, overview.contentHeight - overview.height), bottom - overview.height);
+        }
+    }
+
+    function moreOnApproach() {
+        if (more && !loading && !notice && library.count && library.currentIndex > 0
+                && library.currentIndex >= library.count - library.columns) {
+            load(false);
+        }
+    }
+
+    Bigscreen.BackHandler.enabled: visible && !dialogOpen && section !== "overview"
+    Bigscreen.BackHandler.onActivated: page.backInLibrary()
+    Keys.onPressed: event => {
+        if ((event.key === Qt.Key_Back || event.key === Qt.Key_Escape) && page.section !== "overview") {
+            page.backInLibrary();
             event.accepted = true;
         }
     }
 
-    Column {
-        id: contents
-        x: 0
+    Rectangle {
         y: page.contentTop
         width: page.width
-        spacing: 16 * page.u
+        height: Math.max(0, page.height - y)
+        gradient: Gradient {
+            GradientStop { position: 0; color: "#151e2f" }
+            GradientStop { position: 1; color: "#0d1320" }
+        }
+    }
 
-        Row {
-            x: page.sideMargin
-            spacing: 12 * page.u
-            GtvTab {
-                id: settingsTab
-                text: page.connected ? i18n("Music server") : i18n("Connect music server")
-                KeyNavigation.right: nowTab
-                Keys.onUpPressed: page.navigateUp()
-                Keys.onDownPressed: if (sections.visible) sections.forceActiveFocus()
-                onActivated: {
-                    if (!page.bridge) {
-                        page.focusFirst();
-                    }
-                    settings.open();
+    Row {
+        id: toolbar
+        x: page.sideMargin
+        y: page.contentTop + 6 * page.u
+        width: page.width - 2 * x
+        height: 56 * page.u
+        spacing: 12 * page.u
+
+        GtvTab {
+            id: settingsTab
+            anchors.verticalCenter: parent.verticalCenter
+            text: page.connected ? i18n("Music server") : i18n("Connect music server")
+            KeyNavigation.right: sections
+            Keys.onUpPressed: page.navigateUp()
+            Keys.onDownPressed: if (page.connected) page.focusLibrary()
+            onActivated: {
+                if (!page.bridge) {
+                    page.focusFirst();
                 }
-            }
-            GtvTab {
-                id: nowTab
-                text: i18n("Now playing")
-                visible: page.track !== null
-                KeyNavigation.left: settingsTab
-                KeyNavigation.right: queueTab
-                Keys.onUpPressed: page.navigateUp()
-                Keys.onDownPressed: sections.forceActiveFocus()
-                onActivated: page.showNowPlaying(nowTab)
-            }
-            GtvTab {
-                id: queueTab
-                text: i18n("Queue")
-                visible: nowTab.visible
-                KeyNavigation.left: nowTab
-                KeyNavigation.right: miniPlay
-                Keys.onUpPressed: page.navigateUp()
-                Keys.onDownPressed: sections.forceActiveFocus()
-                onActivated: page.switchSection("queue")
-            }
-            GtvTab {
-                id: miniPlay
-                visible: nowTab.visible
-                enabled: !!page.player && !page.startingTrack
-                iconName: page.player?.playing ? "media-playback-pause" : "media-playback-start"
-                Accessible.name: page.player?.playing ? i18n("Pause") : i18n("Play")
-                KeyNavigation.left: queueTab
-                Keys.onUpPressed: page.navigateUp()
-                Keys.onDownPressed: sections.forceActiveFocus()
-                onActivated: page.toggle()
-            }
-            QQC2.Label {
-                anchors.verticalCenter: parent.verticalCenter
-                width: Math.max(0, page.width - 2 * page.sideMargin - settingsTab.width - nowTab.width
-                    - queueTab.width - miniPlay.width - 52 * page.u)
-                visible: nowTab.visible && width > 100 * page.u
-                elide: Text.ElideRight
-                textFormat: Text.PlainText
-                color: "#bdc1c6"
-                text: page.playbackError || (page.startingTrack ? i18n("Starting playback…") : page.track?.name || "")
+                settings.open();
             }
         }
 
         ListView {
             id: sections
+            objectName: "musicCategories"
             visible: page.connected
-            x: page.sideMargin
-            width: page.width - 2 * page.sideMargin
-            height: 64 * page.u
+            width: toolbar.width - settingsTab.width - toolbar.spacing
+            height: toolbar.height
             orientation: ListView.Horizontal
-            spacing: 10 * page.u
+            spacing: 9 * page.u
             clip: true
             keyNavigationEnabled: true
-            model: [
-                { key: "recent", title: i18n("Recently played") }, { key: "newest", title: i18n("Recently added") },
-                { key: "frequent", title: i18n("Frequently played") }, { key: "favorites", title: i18n("Favorites") },
-                { key: "albums", title: i18n("Albums") }, { key: "artists", title: i18n("Artists") },
-                { key: "songs", title: i18n("Songs") }, { key: "playlists", title: i18n("Playlists") },
-                { key: "search", title: i18n("Search") }
-            ]
-            Keys.onUpPressed: settingsTab.forceActiveFocus()
-            Keys.onDownPressed: {
-                if (search.visible) {
-                    search.forceActiveFocus();
-                } else if (up.visible) {
-                    up.forceActiveFocus();
-                } else if (library.visible) {
-                    library.forceActiveFocus();
-                } else if (retry.visible) {
-                    retry.forceActiveFocus();
+            boundsBehavior: Flickable.StopAtBounds
+            model: [{ key: "overview", title: i18n("Library") }].concat(page.categories,
+                [{ key: "search", title: i18n("Search") }])
+            Keys.onUpPressed: page.navigateUp()
+            Keys.onDownPressed: page.focusLibrary()
+            Keys.onPressed: event => {
+                if (event.key === Qt.Key_Left && currentIndex === 0) {
+                    settingsTab.forceActiveFocus();
+                    event.accepted = true;
+                } else {
+                    event.accepted = false;
                 }
             }
-            focus: true
             delegate: GtvTab {
                 required property var modelData
                 required property int index
                 focus: true
-                y: 6 * page.u
+                y: (sections.height - height) / 2
                 text: modelData.title
-                selected: page.section === modelData.key
+                selected: page.section === modelData.key && page.selections.length === 0
                 onActivated: {
                     sections.currentIndex = index;
                     page.switchSection(modelData.key);
                 }
             }
         }
+    }
 
+    Flickable {
+        id: overview
+        objectName: "musicOverview"
+        visible: page.connected && page.section === "overview"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: toolbar.bottom
+        anchors.topMargin: 12 * page.u
+        anchors.bottom: mini.top
+        anchors.bottomMargin: 10 * page.u
+        contentHeight: shelvesColumn.height + 12 * page.u
+        boundsBehavior: Flickable.StopAtBounds
+        clip: true
+
+        Column {
+            id: shelvesColumn
+            width: overview.width
+            spacing: 16 * page.u
+
+            GtvAppTile {
+                id: feature
+                objectName: "musicFeatured"
+                visible: !!page.featured
+                x: page.sideMargin
+                width: parent.width - 2 * x
+                height: 216 * page.u
+                activeFocusOnTab: true
+                Accessible.role: Accessible.Button
+                Accessible.name: page.featured?.item.name || ""
+                onActivated: if (page.featured) page.choose(page.featured.item, 0, feature)
+                onActiveFocusChanged: if (activeFocus) page.revealShelf(feature)
+                Keys.onUpPressed: sections.forceActiveFocus()
+                Keys.onDownPressed: page.moveShelf(-1, 1)
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 16 * page.u
+                    color: "#23344d"
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0; color: "#202d4a" }
+                        GradientStop { position: 1; color: "#364e69" }
+                    }
+                }
+                Image {
+                    id: featureArt
+                    anchors.right: parent.right
+                    anchors.rightMargin: 30 * page.u
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 192 * page.u
+                    height: width
+                    source: overview.visible && overview.contentY < feature.height
+                        ? page.art(page.featured?.item.art, 384) : ""
+                    sourceSize: Qt.size(384, 384)
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: true
+                }
+                Kirigami.Icon {
+                    anchors.centerIn: featureArt
+                    width: 60 * page.u
+                    height: width
+                    visible: featureArt.status !== Image.Ready
+                    source: "audio-x-generic"
+                    isMask: true
+                    color: "#b4c7e3"
+                }
+                Column {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 32 * page.u
+                    anchors.right: featureArt.left
+                    anchors.rightMargin: 24 * page.u
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 7 * page.u
+                    Text {
+                        text: page.featured ? page.categoryTitle(page.featured.section) : ""
+                        color: "#bad5fc"
+                        font.pixelSize: 17 * page.u
+                    }
+                    Text {
+                        width: parent.width
+                        text: page.featured?.item.name || ""
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        color: "#f4f8ff"
+                        font.pixelSize: 39 * page.u
+                        font.weight: Font.DemiBold
+                    }
+                    Text {
+                        width: parent.width
+                        text: page.featured?.item.artist || ""
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        color: "#c5d5ed"
+                        font.pixelSize: 21 * page.u
+                    }
+                    Text {
+                        text: i18n("Open album  ›")
+                        color: "#e8f3ff"
+                        font.pixelSize: 17 * page.u
+                    }
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 16 * page.u
+                    color: "transparent"
+                    border.width: (feature.activeFocus ? 3 : 1) * page.u
+                    border.color: feature.activeFocus ? "#e0eeff" : "#536984"
+                }
+            }
+
+            Repeater {
+                id: shelfRepeater
+                model: page.categories
+                GtvMusicShelf {
+                    id: shelf
+                    objectName: "musicShelf_" + modelData.key
+                    required property int index
+                    required property var modelData
+                    readonly property var fullEntries: page.shelves[modelData.key]?.items || []
+                    width: shelvesColumn.width
+                    visible: fullEntries.length > 0
+                    entries: fullEntries.slice(0, Music.previewSize)
+                    title: modelData.title
+                    sideMargin: page.sideMargin
+                    unit: page.u
+                    artworkFor: id => page.art(id, 384)
+                    loadArtwork: overview.visible && y + height >= overview.contentY - 24 * page.u
+                        && y <= overview.contentY + overview.height + 24 * page.u
+                    onActiveFocusChanged: if (activeFocus) page.revealShelf(shelf)
+                    onYChanged: if (activeFocus) Qt.callLater(page.revealShelf, shelf)
+                    onMoveVertical: direction => page.moveShelf(index, direction)
+                    onSeeAll: page.switchSection(modelData.key, shelf)
+                    onSelected: (entry, rowIndex) => page.choose(entry, rowIndex, shelf, fullEntries)
+                }
+            }
+
+            Text {
+                x: page.sideMargin
+                width: parent.width - 2 * x
+                visible: page.overviewLoading || page.overviewError !== "" || !page.hasOverviewContent
+                wrapMode: Text.Wrap
+                text: page.overviewLoading ? i18n("Loading music…") : page.overviewError
+                    || i18n("Your library is empty. Add music on your server to see it here.")
+                color: "#becde4"
+                font.pixelSize: 19 * page.u
+            }
+            GtvTab {
+                id: overviewRetry
+                x: page.sideMargin
+                visible: !page.overviewLoading && page.overviewError !== ""
+                text: i18n("Retry library")
+                Keys.onUpPressed: page.moveShelf(shelfRepeater.count, -1)
+                Keys.onDownPressed: page.focusMini(overviewRetry)
+                onActivated: {
+                    page.loadOverview();
+                    sections.forceActiveFocus();
+                }
+            }
+        }
+    }
+
+    readonly property bool hasOverviewContent: categories.some(category => (shelves[category.key]?.items.length || 0) > 0)
+
+    Column {
+        id: detailHeader
+        visible: page.connected && page.section !== "overview"
+        anchors.top: toolbar.bottom
+        anchors.topMargin: 10 * page.u
+        x: page.sideMargin
+        width: page.width - 2 * x
+        spacing: 6 * page.u
+
+        GtvTab {
+            id: backTab
+            visible: page.section !== "overview"
+            text: i18n("Back")
+            iconName: "go-previous"
+            Keys.onUpPressed: sections.forceActiveFocus()
+            Keys.onDownPressed: search.visible ? search.forceActiveFocus()
+                : library.count ? library.forceActiveFocus()
+                : detailAction.visible ? detailAction.forceActiveFocus() : page.focusMini(backTab)
+            onActivated: page.backInLibrary()
+        }
+        Text {
+            width: parent.width
+            text: page.selections[page.selections.length - 1]?.name || page.categoryTitle(page.section)
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            font.pixelSize: 29 * page.u
+            font.weight: Font.DemiBold
+            color: "#f1f5ff"
+        }
         GtvSearchField {
             id: search
-            visible: page.connected && page.section === "search" && !up.visible
-            x: page.sideMargin
-            width: Math.min(500 * page.u, page.width / 2)
+            visible: page.section === "search" && !page.selections.length
+            width: Math.min(500 * page.u, parent.width)
             placeholderText: i18n("Search music")
             onTextChanged: if (visible) queryTimer.restart()
-            onNavigateUp: sections.forceActiveFocus()
-            onNavigateDown: {
-                if (library.visible) {
-                    library.forceActiveFocus();
-                } else if (retry.visible) {
-                    retry.forceActiveFocus();
-                }
-            }
+            onNavigateUp: backTab.forceActiveFocus()
+            onNavigateDown: if (library.count) library.forceActiveFocus()
         }
-        Timer {
-            id: queryTimer
-            interval: 300
-            onTriggered: if (search.visible) page.load(true)
-        }
+    }
 
-        GtvTab {
-            id: up
-            x: page.sideMargin
-            visible: page.selections.length > 0
-            iconName: "go-previous"
-            text: visible ? page.selections[page.selections.length - 1].name : ""
-            KeyNavigation.up: sections
-            Keys.onDownPressed: {
-                if (library.visible) {
-                    library.forceActiveFocus();
-                } else if (retry.visible) {
-                    retry.forceActiveFocus();
-                }
+    Timer {
+        id: queryTimer
+        interval: 300
+        onTriggered: if (search.visible) page.load(true)
+    }
+
+    ListModel { id: detailModel }
+    onItemsChanged: {
+        if (!appendingPage) {
+            detailModel.clear();
+        }
+        for (let index = detailModel.count; index < items.length; ++index) {
+            detailModel.append({ entry: items[index] });
+        }
+    }
+
+    GridView {
+        id: library
+        objectName: "musicLibrary"
+        visible: detailHeader.visible && count > 0
+        anchors.top: detailHeader.bottom
+        anchors.topMargin: 10 * page.u
+        anchors.bottom: detailStatus.top
+        x: page.sideMargin - 5 * page.u
+        width: page.width - 2 * x
+        clip: true
+        cacheBuffer: 0
+        boundsBehavior: Flickable.StopAtBounds
+        keyNavigationEnabled: true
+        readonly property bool compact: page.items.length > 0 && page.items.every(item => item.kind === "song")
+        readonly property int columns: Math.max(1, Math.floor(width / ((compact ? 245 : 178) * page.u)))
+        cellWidth: Math.floor(width / columns)
+        cellHeight: (compact ? 92 : cellWidth / page.u + 54) * page.u
+        model: detailModel
+        onCurrentIndexChanged: if (activeFocus) page.moreOnApproach()
+        onAtYEndChanged: {
+            if (atYEnd && moving && contentY > originY + 1 && page.more && !page.loading && !page.notice) {
+                page.load(false);
             }
+        }
+        Keys.onPressed: event => {
+            if (event.key === Qt.Key_Up && currentIndex < columns) {
+                (search.visible ? search : backTab).forceActiveFocus();
+                event.accepted = true;
+            } else if (event.key === Qt.Key_Down && currentIndex + columns >= count) {
+                if (detailAction.visible) {
+                    detailAction.forceActiveFocus();
+                } else if (page.more && !page.loading) {
+                    page.load(false);
+                } else {
+                    page.focusMini(library);
+                }
+                event.accepted = true;
+            } else {
+                event.accepted = false;
+            }
+        }
+        delegate: FocusScope {
+            id: cell
+            required property int index
+            required property var entry
+            width: library.cellWidth
+            height: library.cellHeight
+            GtvMusicCard {
+                id: detailCard
+                objectName: "musicDetailCard"
+                x: 5 * page.u
+                y: 5 * page.u
+                width: parent.width - 10 * page.u
+                height: entry.kind === "song" ? 79 * page.u : width + 52 * page.u
+                unit: page.u
+                entry: cell.entry
+                artwork: library.visible ? page.art(entry.art, 384) : ""
+                onPointerSelected: library.currentIndex = cell.index
+                onActivated: page.choose(entry, cell.index)
+                focus: true
+            }
+            focus: true
+        }
+    }
+
+    Column {
+        id: detailStatus
+        visible: detailHeader.visible
+        anchors.bottom: mini.top
+        anchors.bottomMargin: visible ? 12 * page.u : 0
+        x: page.sideMargin
+        width: page.width - 2 * x
+        spacing: 5 * page.u
+        Text {
+            width: parent.width
+            visible: text !== ""
+            wrapMode: Text.Wrap
+            font.pixelSize: 18 * page.u
+            color: "#c3d2ea"
+            text: !detailHeader.visible ? "" : page.loading ? i18n("Loading music…") : page.notice
+                || (library.count || page.more ? "" : search.visible && !search.text.trim()
+                    ? i18n("Search by song, album, or artist.") : i18n("No music found in this collection."))
+        }
+        GtvTab {
+            id: detailAction
+            visible: detailHeader.visible && !page.loading && (!!page.notice || (page.more && !library.count))
+            text: page.notice ? i18n("Retry") : i18n("Browse next albums")
+            Keys.onUpPressed: (library.count ? library : backTab).forceActiveFocus()
+            Keys.onDownPressed: page.focusMini(detailAction)
             onActivated: {
-                page.selections = page.selections.slice(0, -1);
-                page.load(true);
-                if (!visible) {
-                    sections.forceActiveFocus();
+                page.load(!page.more);
+                backTab.forceActiveFocus();
+            }
+        }
+    }
+
+    Text {
+        visible: !page.connected
+        x: page.sideMargin
+        y: toolbar.y + toolbar.height + 22 * page.u
+        width: page.width - 2 * x
+        wrapMode: Text.Wrap
+        text: page.configuring ? i18n("Connecting to your music library…")
+            : page.notice || i18n("Connect your Subsonic or Navidrome server to browse your music.")
+        font.pixelSize: 22 * page.u
+        color: "#c5d3eb"
+    }
+
+    Rectangle {
+        id: mini
+        objectName: "musicMiniPlayer"
+        visible: !!page.track
+        x: page.sideMargin
+        width: page.width - 2 * x
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 12 * page.u
+        height: visible ? 78 * page.u : 0
+        radius: 13 * page.u
+        color: "#202c41"
+        border.color: "#586b8a"
+
+        Rectangle {
+            x: 12 * page.u
+            y: 2 * page.u
+            width: Math.max(0, Math.min(1, (page.player?.position || 0) / Math.max(1, page.trackDuration))) * (mini.width - 2 * x)
+            height: 2 * page.u
+            color: "#a2c6ff"
+        }
+        GtvAppTile {
+            id: miniTrack
+            objectName: "musicMiniTrack"
+            anchors.left: parent.left
+            anchors.leftMargin: 8 * page.u
+            anchors.right: transport.left
+            anchors.rightMargin: 10 * page.u
+            anchors.verticalCenter: parent.verticalCenter
+            height: 65 * page.u
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Button
+            Accessible.name: i18n("Now playing")
+            KeyNavigation.right: miniPrevious
+            Keys.onUpPressed: page.focusFromMini()
+            onActivated: page.showNowPlaying(miniTrack)
+            Rectangle {
+                anchors.fill: parent
+                radius: 9 * page.u
+                color: miniTrack.activeFocus ? "#3d5374" : "transparent"
+                border.width: miniTrack.activeFocus ? 2 * page.u : 0
+                border.color: "#e4f0ff"
+            }
+            Image {
+                id: miniArt
+                x: 7 * page.u
+                anchors.verticalCenter: parent.verticalCenter
+                width: 52 * page.u
+                height: width
+                source: mini.visible ? page.art(page.track?.art, 384) : ""
+                sourceSize: Qt.size(384, 384)
+                asynchronous: true
+                fillMode: Image.PreserveAspectCrop
+            }
+            Kirigami.Icon {
+                anchors.centerIn: miniArt
+                width: 28 * page.u
+                height: width
+                source: "audio-x-generic"
+                visible: miniArt.status !== Image.Ready
+            }
+            Column {
+                x: miniArt.x + miniArt.width + 12 * page.u
+                width: parent.width - x - 8 * page.u
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 4 * page.u
+                Text {
+                    width: parent.width
+                    text: page.track?.name || ""
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    font.pixelSize: 19 * page.u
+                    font.weight: Font.DemiBold
+                    color: "#f3f6ff"
+                }
+                Text {
+                    width: parent.width
+                    text: page.playbackError || [page.player?.playing ? i18n("Playing") :
+                        page.startingTrack ? i18n("Starting playback…") :
+                        page.player?.paused ? i18n("Paused") : i18n("Stopped"), page.track?.artist].filter(Boolean).join(" · ")
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    font.pixelSize: 15 * page.u
+                    color: "#c0d1ee"
                 }
             }
         }
-
-        GtvRow {
-            id: library
-            objectName: "musicLibrary"
-            width: page.width
-            height: implicitHeight
-            title: page.section === "queue" ? i18n("Playback queue") : ""
-            sideMargin: page.sideMargin
-            cardWidth: 230 * page.u
-            cardHeight: 138 * page.u
-            model: page.items
-            onNavigateUp: {
-                if (up.visible) {
-                    up.forceActiveFocus();
-                } else if (search.visible) {
-                    search.forceActiveFocus();
-                } else {
-                    sections.forceActiveFocus();
-                }
+        Row {
+            id: transport
+            anchors.right: parent.right
+            anchors.rightMargin: 13 * page.u
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 7 * page.u
+            GtvTab {
+                id: miniPrevious
+                iconName: "media-skip-backward"
+                text: i18n("Previous")
+                Accessible.name: i18n("Previous track")
+                KeyNavigation.left: miniTrack
+                KeyNavigation.right: miniPlay
+                Keys.onUpPressed: page.focusFromMini()
+                onActivated: page.step(-1, false)
             }
-            onNavigateDown: if (retry.visible) retry.forceActiveFocus()
-            delegate: GtvCard {
-                required property int index
-                required property var modelData
-                cardWidth: library.cardWidth
-                cardHeight: library.cardHeight
-                text: modelData.name
-                subtitle: [modelData.artist, modelData.album].filter(value => value).join(" · ")
-                iconSource: modelData.kind === "artist" ? "system-users" : "audio-x-generic"
-                artworkSource: page.art(modelData.art)
-                onPointerSelected: library.currentIndex = index
-                onActivated: page.choose(modelData, index)
+            GtvTab {
+                id: miniPlay
+                objectName: "musicMiniPlay"
+                text: page.player?.playing ? i18n("Pause") : i18n("Play")
+                enabled: !!page.player
+                KeyNavigation.left: miniPrevious
+                KeyNavigation.right: miniNext
+                Keys.onUpPressed: page.focusFromMini()
+                onActivated: page.toggle()
             }
-        }
-
-        GtvTab {
-            id: retry
-            x: page.sideMargin
-            visible: page.connected && !page.loading && (page.more || page.notice !== "")
-            text: page.notice ? i18n("Retry") : i18n("Load more")
-            Keys.onUpPressed: {
-                if (library.visible) {
-                    library.forceActiveFocus();
-                } else {
-                    sections.forceActiveFocus();
-                }
+            GtvTab {
+                id: miniNext
+                objectName: "musicMiniNext"
+                iconName: "media-skip-forward"
+                text: i18n("Next")
+                Accessible.name: i18n("Next track")
+                KeyNavigation.left: miniPlay
+                KeyNavigation.right: queueTab
+                Keys.onUpPressed: page.focusFromMini()
+                onActivated: page.step(1, false)
             }
-            onActivated: page.load(!page.more)
-        }
-
-        QQC2.Label {
-            x: page.sideMargin
-            width: page.width - 2 * x
-            wrapMode: Text.WordWrap
-            color: "#bdc1c6"
-            text: page.loading ? i18n("Loading music…") : page.notice
-                || (!page.connected ? i18n("Connect an optional Subsonic or Navidrome server.")
-                    : !library.visible && !page.more ? (page.selections[page.selections.length - 1]?.kind === "playlist"
-                        ? i18n("This playlist has no available tracks.")
-                        : page.section !== "search" || search.text.trim() ? i18n("No music found.") : "") : "")
+            GtvTab {
+                id: queueTab
+                text: i18n("Queue")
+                KeyNavigation.left: miniNext
+                Keys.onUpPressed: page.focusFromMini()
+                onActivated: page.switchSection("queue", queueTab)
+            }
         }
     }
 
