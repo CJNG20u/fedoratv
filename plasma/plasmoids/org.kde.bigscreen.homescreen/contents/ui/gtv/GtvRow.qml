@@ -25,7 +25,7 @@ FocusScope {
     property alias delegate: view.delegate
     property alias currentIndex: view.currentIndex
     readonly property alias count: view.count
-    property real sideMargin: 96 * u
+    property real sideMargin: 48 * u
     property real cardWidth: 280 * u
     property real cardHeight: 158 * u
     property real itemSpacing: 28 * u
@@ -40,6 +40,10 @@ FocusScope {
     visible: count > 0
 
     onActiveFocusChanged: if (activeFocus) row.gotFocus()
+    // Re-pin the current card when a responsive metric changes (for example
+    // when the display switches between 1080p and 4K).
+    onCardWidthChanged: view.scrollToCurrent()
+    onItemSpacingChanged: view.scrollToCurrent()
 
     QQC2.Label {
         id: heading
@@ -83,6 +87,8 @@ FocusScope {
         }
         onCurrentIndexChanged: scrollToCurrent()
         onWidthChanged: scrollToCurrent()
+        onLeftMarginChanged: scrollToCurrent()
+        onSpacingChanged: scrollToCurrent()
 
         NumberAnimation on contentX {
             id: xAnim

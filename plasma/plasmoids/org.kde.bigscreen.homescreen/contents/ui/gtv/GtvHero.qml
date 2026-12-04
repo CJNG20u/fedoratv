@@ -90,7 +90,7 @@ FocusScope {
         }
     }
     property int index: 0
-    property real sideMargin: 96 * u
+    property real sideMargin: 48 * u
     // Height of the band at the bottom that the first row overlaps
     property real overlap: 150 * u
     // Qt Quick geometry is logical pixels; size the decoded backdrop for this screen.

@@ -49,7 +49,9 @@ FocusScope {
 
     // ---- Layout metrics --------------------------------------------------
     readonly property real u: Math.max(0.6, Screen.height / 1080)
-    readonly property real sideMargin: 96 * u
+    // Small TV-safe edge inset, shared by the nav bar, headings, hero text and
+    // every content row. 48u is 2.5% of a 16:9 screen at both 1080p and 4K.
+    readonly property real sideMargin: 48 * u
     readonly property real cardW: 280 * u
     readonly property real cardH: 158 * u
     readonly property real barTop: 36 * u
@@ -58,9 +60,12 @@ FocusScope {
     readonly property real contentTop: barTop + barH + 16 * u
     readonly property real heroH: Math.round(height * 0.62)
     readonly property real heroOverlap: 150 * u
-    // "Top picks": exactly 5 posters across the usable width
+    // "Top picks": five posters keep their established size. Sizing uses the
+    // original 96u gutter rather than sideMargin, so the reduced edge inset
+    // reveals the next card instead of stretching every card to fill the row.
+    readonly property real posterSizingInset: 96 * u
     readonly property real posterSpacing: 24 * u
-    readonly property real posterW: Math.floor((width - 2 * sideMargin - 4 * posterSpacing) / 5)
+    readonly property real posterW: Math.floor((width - 2 * posterSizingInset - 4 * posterSpacing) / 5)
     readonly property real circleD: 88 * u
     readonly property color pageColor: "#0B0D12"
 
