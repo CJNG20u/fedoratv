@@ -25,7 +25,7 @@ FocusScope {
     property alias delegate: view.delegate
     property alias currentIndex: view.currentIndex
     readonly property alias count: view.count
-    property real sideMargin: 48 * u
+    property real sideMargin: Math.max(16 * u, Math.round(width * 0.01))
     property real cardWidth: 280 * u
     property real cardHeight: 158 * u
     property real itemSpacing: 28 * u

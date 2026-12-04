@@ -50,8 +50,9 @@ FocusScope {
     // ---- Layout metrics --------------------------------------------------
     readonly property real u: Math.max(0.6, Screen.height / 1080)
     // Small TV-safe edge inset, shared by the nav bar, headings, hero text and
-    // every content row. 48u is 2.5% of a 16:9 screen at both 1080p and 4K.
-    readonly property real sideMargin: 48 * u
+    // every content row. Keep it at about 1% of the screen width; the 16u
+    // floor avoids a sub-pixel margin on smaller windows.
+    readonly property real sideMargin: Math.max(16 * u, Math.round(width * 0.01))
     readonly property real cardW: 280 * u
     readonly property real cardH: 158 * u
     readonly property real barTop: 36 * u
